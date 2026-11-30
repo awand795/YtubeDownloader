@@ -12,6 +12,8 @@ class HistoryTile extends StatelessWidget {
     required this.onOpen,
     required this.onShare,
     required this.onDelete,
+    this.onPlay,
+    this.onOpenExtra,
   });
 
   final HistoryItem item;
@@ -19,44 +21,65 @@ class HistoryTile extends StatelessWidget {
   final VoidCallback onShare;
   final VoidCallback onDelete;
 
+  /// Opens the in-app player; null hides the play affordance.
+  final VoidCallback? onPlay;
+
+  /// Opens a subtitle/thumbnail file saved next to the media.
+  final void Function(DownloadExtra extra)? onOpenExtra;
+
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return Material(
-      color: AppColors.surface,
+      color: c.surface,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onOpen,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.all(10),
+          padding: EdgeInsets.all(10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.stroke),
+            border: Border.all(color: c.stroke),
           ),
           child: Row(
             children: [
               Stack(
                 children: [
                   RemoteThumb(url: item.thumbnail, width: 76, height: 52, radius: 10),
+                  if (onPlay != null)
+                    Positioned.fill(
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(10),
+                        child: InkWell(
+                          onTap: onPlay,
+                          borderRadius: BorderRadius.circular(10),
+                          child: const Center(
+                            child: Icon(Icons.play_circle_fill_rounded, size: 26, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (item.duration != null)
                     Positioned(
                       right: 4,
                       bottom: 4,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.72),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
                           formatDuration(item.duration),
-                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Colors.white),
+                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Colors.white),
                         ),
                       ),
                     ),
                 ],
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -65,38 +88,69 @@ class HistoryTile extends StatelessWidget {
                       item.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
                     ),
-                    const SizedBox(height: 5),
+                    SizedBox(height: 5),
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: AppColors.surfaceAlt,
+                            color: c.surfaceAlt,
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(
                             item.label,
-                            style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: AppColors.muted),
+                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: c.muted),
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        SizedBox(width: 6),
                         Flexible(
                           child: Text(
                             '${formatBytes(item.bytes)} · ${item.uploader}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10.5, color: AppColors.faint),
+                            style: TextStyle(fontSize: 10.5, color: c.faint),
                           ),
                         ),
                       ],
                     ),
+                    if (item.extras.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          for (final extra in item.extras)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InkWell(
+                                onTap: onOpenExtra == null ? null : () => onOpenExtra!(extra),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                  decoration: BoxDecoration(
+                                    color: c.mint.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(color: c.mint.withValues(alpha: 0.35)),
+                                  ),
+                                  child: Text(
+                                    extra.label,
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.mint,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert_rounded, size: 18, color: AppColors.muted),
+                icon: Icon(Icons.more_vert_rounded, size: 18, color: c.muted),
                 tooltip: 'Opsi',
                 padding: EdgeInsets.zero,
                 onSelected: (value) {
@@ -109,12 +163,12 @@ class HistoryTile extends StatelessWidget {
                       onDelete();
                   }
                 },
-                itemBuilder: (context) => const [
+                itemBuilder: (context) => [
                   PopupMenuItem(
                     value: 'open',
                     child: Row(
                       children: [
-                        Icon(Icons.play_circle_outline_rounded, size: 17, color: AppColors.text),
+                        Icon(Icons.play_circle_outline_rounded, size: 17, color: c.text),
                         SizedBox(width: 10),
                         Text('Buka'),
                       ],
@@ -124,7 +178,7 @@ class HistoryTile extends StatelessWidget {
                     value: 'share',
                     child: Row(
                       children: [
-                        Icon(Icons.ios_share_rounded, size: 17, color: AppColors.text),
+                        Icon(Icons.ios_share_rounded, size: 17, color: c.text),
                         SizedBox(width: 10),
                         Text('Bagikan'),
                       ],
@@ -134,9 +188,9 @@ class HistoryTile extends StatelessWidget {
                     value: 'delete',
                     child: Row(
                       children: [
-                        Icon(Icons.delete_outline_rounded, size: 17, color: AppColors.danger),
+                        Icon(Icons.delete_outline_rounded, size: 17, color: c.danger),
                         SizedBox(width: 10),
-                        Text('Hapus', style: TextStyle(color: AppColors.danger)),
+                        Text('Hapus', style: TextStyle(color: c.danger)),
                       ],
                     ),
                   ),

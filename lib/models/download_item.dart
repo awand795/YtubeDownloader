@@ -1,9 +1,39 @@
 import '../core/engine_activity.dart';
 import 'download_options.dart';
 
-enum TaskStatus { preparing, downloading, processing, saving, done, failed, canceled }
+enum TaskStatus {
+  queued,
+  waitingWifi,
+  preparing,
+  downloading,
+  processing,
+  saving,
+  paused,
+  done,
+  failed,
+  canceled,
+}
 
-/// A download that is currently running (or just finished) in the manager.
+/// One download request: where it comes from and which format to use.
+class DownloadJob {
+  const DownloadJob({
+    required this.url,
+    required this.title,
+    required this.uploader,
+    required this.thumbnail,
+    required this.duration,
+    required this.option,
+  });
+
+  final String url;
+  final String title;
+  final String uploader;
+  final String thumbnail;
+  final Duration? duration;
+  final DownloadOption option;
+}
+
+/// A download that is running, queued, paused or just finished.
 class DownloadTask {
   DownloadTask({
     required this.id,
@@ -15,6 +45,7 @@ class DownloadTask {
     required this.merge,
     required this.mime,
     required this.duration,
+    required this.url,
   });
 
   final String id;
@@ -26,8 +57,9 @@ class DownloadTask {
   final bool merge;
   final String mime;
   final Duration? duration;
+  final String url;
 
-  TaskStatus status = TaskStatus.preparing;
+  TaskStatus status = TaskStatus.queued;
   double fraction = 0;
   int etaSeconds = 0;
   double? speedBytesPerSecond;
@@ -39,11 +71,17 @@ class DownloadTask {
   String? error;
   String? locator;
   int phase = 1;
+  int attempt = 0;
 
   bool get isFinished =>
       status == TaskStatus.done ||
       status == TaskStatus.failed ||
       status == TaskStatus.canceled;
+
+  bool get isWaiting =>
+      status == TaskStatus.queued || status == TaskStatus.waitingWifi;
+
+  bool get isPaused => status == TaskStatus.paused;
 
   /// Two-stream downloads are counted as video (first half) + audio (second).
   double get overallProgress {
@@ -63,17 +101,22 @@ class DownloadTask {
 
   String get statusLabel {
     switch (status) {
+      case TaskStatus.queued:
+        return 'Menunggu giliran…';
+      case TaskStatus.waitingWifi:
+        return 'Menunggu Wi-Fi…';
       case TaskStatus.preparing:
         return 'Menyiapkan unduhan…';
       case TaskStatus.downloading:
         if (kind == DownloadKind.audioOnly) return 'Mengunduh audio…';
         if (merge && phase >= 2) return 'Mengunduh audio…';
-        if (merge) return 'Mengunduh video…';
         return 'Mengunduh video…';
       case TaskStatus.processing:
         return merge ? 'Menggabungkan video & audio…' : 'Mengekstrak audio…';
       case TaskStatus.saving:
         return 'Menyimpan ke folder Download…';
+      case TaskStatus.paused:
+        return 'Dijeda · lanjutkan kapan saja';
       case TaskStatus.done:
         return locator != null && locator!.startsWith('content://')
             ? 'Tersimpan di Download/TubeGrab'
@@ -84,6 +127,30 @@ class DownloadTask {
         return 'Unduhan dibatalkan';
     }
   }
+}
+
+/// A subtitle or thumbnail published next to the media file.
+class DownloadExtra {
+  const DownloadExtra({required this.name, required this.locator, required this.mime});
+
+  final String name;
+  final String locator;
+  final String mime;
+
+  bool get isSubtitle {
+    final lower = name.toLowerCase();
+    return lower.endsWith('.srt') || lower.endsWith('.vtt') || lower.endsWith('.ass');
+  }
+
+  String get label => isSubtitle ? 'SRT' : 'Thumbnail';
+
+  Map<String, dynamic> toJson() => {'name': name, 'locator': locator, 'mime': mime};
+
+  factory DownloadExtra.fromJson(Map<String, dynamic> json) => DownloadExtra(
+        name: (json['name'] as String?) ?? 'berkas',
+        locator: (json['locator'] as String?) ?? '',
+        mime: (json['mime'] as String?) ?? '*/*',
+      );
 }
 
 /// A finished download, persisted so it is still listed after a restart.
@@ -99,6 +166,8 @@ class HistoryItem {
     required this.bytes,
     required this.savedAt,
     required this.duration,
+    required this.kind,
+    this.extras = const [],
   });
 
   final String id;
@@ -111,6 +180,8 @@ class HistoryItem {
   final int bytes;
   final DateTime savedAt;
   final Duration? duration;
+  final DownloadKind kind;
+  final List<DownloadExtra> extras;
 
   bool get inPublicDownloads =>
       locator.startsWith('content://') || locator.contains('/Download/');
@@ -126,9 +197,13 @@ class HistoryItem {
         'bytes': bytes,
         'savedAt': savedAt.toIso8601String(),
         'duration': duration?.inSeconds,
+        'kind': kind.name,
+        'extras': extras.map((extra) => extra.toJson()).toList(),
       };
 
   factory HistoryItem.fromJson(Map<String, dynamic> json) {
+    final mime = (json['mime'] as String?) ?? '*/*';
+    final rawExtras = json['extras'];
     return HistoryItem(
       id: (json['id'] as String?) ?? '',
       title: (json['title'] as String?) ?? 'Video',
@@ -136,12 +211,28 @@ class HistoryItem {
       thumbnail: (json['thumbnail'] as String?) ?? '',
       label: (json['label'] as String?) ?? '',
       locator: (json['locator'] as String?) ?? '',
-      mime: (json['mime'] as String?) ?? '*/*',
+      mime: mime,
       bytes: (json['bytes'] as num?)?.toInt() ?? 0,
       savedAt: DateTime.tryParse((json['savedAt'] as String?) ?? '') ?? DateTime.now(),
       duration: (json['duration'] as num?) == null
           ? null
           : Duration(seconds: (json['duration'] as num).toInt()),
+      // Entries written before the kind was stored fall back to the mime type.
+      kind: _parseKind(json['kind'], mime),
+      extras: rawExtras is List
+          ? rawExtras
+              .whereType<Map>()
+              .map((map) => DownloadExtra.fromJson(map.cast<String, dynamic>()))
+              .where((extra) => extra.locator.isNotEmpty)
+              .toList()
+          : const [],
     );
+  }
+
+  static DownloadKind _parseKind(Object? raw, String mime) {
+    for (final kind in DownloadKind.values) {
+      if (kind.name == raw) return kind;
+    }
+    return mime.startsWith('audio') ? DownloadKind.audioOnly : DownloadKind.videoAudio;
   }
 }

@@ -15,6 +15,7 @@ class ActiveDownloadCard extends StatelessWidget {
     required this.onDismiss,
     required this.onOpen,
     required this.onShare,
+    required this.onPause,
   });
 
   final DownloadTask task;
@@ -22,36 +23,38 @@ class ActiveDownloadCard extends StatelessWidget {
   final VoidCallback onDismiss;
   final VoidCallback onOpen;
   final VoidCallback onShare;
+  final VoidCallback onPause;
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     final running = !task.isFinished;
     final preparing = task.status == TaskStatus.preparing;
     final activity = task.activity;
     final done = task.status == TaskStatus.done;
     final failed = task.status == TaskStatus.failed || task.status == TaskStatus.canceled;
     final accent = done
-        ? AppColors.mint
+        ? c.mint
         : failed
-            ? AppColors.danger
-            : AppColors.accent;
+            ? c.danger
+            : c.accent;
 
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: c.surface,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: accent.withValues(alpha: 0.45)),
         boxShadow: running
             ? [
                 BoxShadow(
-                  color: AppColors.accent.withValues(alpha: 0.10),
+                  color: c.accent.withValues(alpha: 0.10),
                   blurRadius: 28,
-                  offset: const Offset(0, 10),
+                  offset: Offset(0, 10),
                 ),
               ]
             : null,
       ),
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -59,7 +62,7 @@ class ActiveDownloadCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               RemoteThumb(url: task.thumbnail, width: 62, height: 46, radius: 10),
-              const SizedBox(width: 12),
+              SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -68,28 +71,28 @@ class ActiveDownloadCard extends StatelessWidget {
                       task.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.3),
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.3),
                     ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: 4),
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          padding: EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(
-                            color: AppColors.surfaceAlt,
+                            color: c.surfaceAlt,
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: AppColors.stroke),
+                            border: Border.all(color: c.stroke),
                           ),
                           child: Text(
                             task.label,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w600,
-                              color: AppColors.muted,
+                              color: c.muted,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             task.statusLabel,
@@ -104,38 +107,53 @@ class ActiveDownloadCard extends StatelessWidget {
                 ),
               ),
               if (running)
-                IconButton(
-                  onPressed: onCancel,
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  color: AppColors.muted,
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Batalkan',
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      onPressed: task.status == TaskStatus.queued ||
+                              task.status == TaskStatus.waitingWifi
+                          ? null
+                          : onPause,
+                      icon: Icon(Icons.pause_rounded, size: 18),
+                      color: c.muted,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Jeda',
+                    ),
+                    IconButton(
+                      onPressed: onCancel,
+                      icon: Icon(Icons.close_rounded, size: 18),
+                      color: c.muted,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Batalkan',
+                    ),
+                  ],
                 ),
             ],
           ),
           if (running) ...[
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             ClipRRect(
               borderRadius: BorderRadius.circular(99),
               // Before the first byte arrives there is nothing to measure, so the
               // bar sweeps to show the engine is working instead of sitting at 0%.
               child: preparing
-                  ? const LinearProgressIndicator(
+                  ? LinearProgressIndicator(
                       minHeight: 6,
-                      color: AppColors.accent,
-                      backgroundColor: AppColors.stroke,
+                      color: c.accent,
+                      backgroundColor: c.stroke,
                     )
                   : SizedBox(
                       height: 6,
                       child: Stack(
                         children: [
-                          Container(color: AppColors.stroke),
+                          Container(color: c.stroke),
                           FractionallySizedBox(
                             widthFactor: task.overallProgress.clamp(0.02, 1),
                             child: Container(
-                              decoration: const BoxDecoration(
+                              decoration: BoxDecoration(
                                 gradient: LinearGradient(
-                                  colors: [AppColors.accent, AppColors.accentWarm],
+                                  colors: [c.accent, c.accentWarm],
                                 ),
                               ),
                             ),
@@ -144,40 +162,40 @@ class ActiveDownloadCard extends StatelessWidget {
                       ),
                     ),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             if (activity != null) ...[
               Row(
                 children: [
-                  const Icon(Icons.bolt_rounded, size: 12, color: AppColors.faint),
-                  const SizedBox(width: 5),
+                  Icon(Icons.bolt_rounded, size: 12, color: c.faint),
+                  SizedBox(width: 5),
                   Expanded(
                     child: Text(
                       activity,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 10.5, color: AppColors.faint, height: 1.3),
+                      style: TextStyle(fontSize: 10.5, color: c.faint, height: 1.3),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 5),
+              SizedBox(height: 5),
             ],
             Row(
               children: [
                 Text(
                   '${(task.overallProgress * 100).round()}%',
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.text),
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: c.text),
                 ),
-                const Spacer(),
+                Spacer(),
                 if (task.status == TaskStatus.processing)
-                  const Text(
+                  Text(
                     'Memproses…',
-                    style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11.5, color: c.muted),
                   )
                 else if (task.status == TaskStatus.downloading && task.etaSeconds > 0)
                   Text(
                     'Sisa ${formatEta(task.etaSeconds)}',
-                    style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11.5, color: c.muted),
                   )
                 else
                   _ElapsedText(startedAt: task.startedAt),
@@ -185,24 +203,24 @@ class ActiveDownloadCard extends StatelessWidget {
             ),
             if (task.status == TaskStatus.downloading &&
                 (task.speedBytesPerSecond != null || task.totalBytes != null)) ...[
-              const SizedBox(height: 6),
+              SizedBox(height: 6),
               Row(
                 children: [
-                  const Icon(Icons.speed_rounded, size: 12, color: AppColors.faint),
-                  const SizedBox(width: 5),
+                  Icon(Icons.speed_rounded, size: 12, color: c.faint),
+                  SizedBox(width: 5),
                   if (task.speedBytesPerSecond != null)
                     Text(
                       formatSpeed(task.speedBytesPerSecond),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.text,
+                        color: c.text,
                       ),
                     ),
                   if (task.speedBytesPerSecond != null && task.totalBytes != null)
-                    const Text(
+                    Text(
                       '  ·  ',
-                      style: TextStyle(fontSize: 11.5, color: AppColors.faint),
+                      style: TextStyle(fontSize: 11.5, color: c.faint),
                     ),
                   if (task.totalBytes != null)
                     Flexible(
@@ -212,7 +230,7 @@ class ActiveDownloadCard extends StatelessWidget {
                             : formatBytes(task.totalBytes),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+                        style: TextStyle(fontSize: 11.5, color: c.muted),
                       ),
                     ),
                 ],
@@ -220,44 +238,44 @@ class ActiveDownloadCard extends StatelessWidget {
             ],
           ],
           if (done) ...[
-            const SizedBox(height: 10),
+            SizedBox(height: 10),
             Row(
               children: [
-                const Icon(Icons.check_circle_rounded, size: 15, color: AppColors.mint),
-                const SizedBox(width: 6),
+                Icon(Icons.check_circle_rounded, size: 15, color: c.mint),
+                SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     formatBytes(task.bytes),
-                    style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11.5, color: c.muted),
                   ),
                 ),
                 _ActionButton(label: 'Buka', onTap: onOpen),
-                const SizedBox(width: 6),
+                SizedBox(width: 6),
                 _ActionButton(label: 'Bagikan', onTap: onShare),
-                const SizedBox(width: 6),
+                SizedBox(width: 6),
                 _ActionButton(label: 'Tutup', onTap: onDismiss, subtle: true),
               ],
             ),
           ],
           if (failed) ...[
             if (task.error != null) ...[
-              const SizedBox(height: 10),
+              SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(10),
+                padding: EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.08),
+                  color: c.danger.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   task.error!,
                   maxLines: 4,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, color: AppColors.danger, height: 1.35),
+                  style: TextStyle(fontSize: 11.5, color: c.danger, height: 1.35),
                 ),
               ),
             ],
-            const SizedBox(height: 6),
+            SizedBox(height: 6),
             Align(
               alignment: Alignment.centerRight,
               child: _ActionButton(label: 'Tutup', onTap: onDismiss, subtle: true),
@@ -286,7 +304,7 @@ class _ElapsedTextState extends State<_ElapsedText> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _timer = Timer.periodic(Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
   }
@@ -299,10 +317,11 @@ class _ElapsedTextState extends State<_ElapsedText> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     final seconds = DateTime.now().difference(widget.startedAt).inSeconds;
     return Text(
       seconds < 1 ? 'Menghubungi YouTube…' : '${formatEta(seconds)} berjalan',
-      style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+      style: TextStyle(fontSize: 11.5, color: c.muted),
     );
   }
 }
@@ -316,19 +335,20 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return TextButton(
       onPressed: onTap,
       style: TextButton.styleFrom(
-        minimumSize: const Size(0, 34),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        foregroundColor: subtle ? AppColors.muted : AppColors.text,
-        backgroundColor: AppColors.surfaceAlt,
+        minimumSize: Size(0, 34),
+        padding: EdgeInsets.symmetric(horizontal: 12),
+        foregroundColor: subtle ? c.muted : c.text,
+        backgroundColor: c.surfaceAlt,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: AppColors.stroke),
+          side: BorderSide(color: c.stroke),
         ),
       ),
-      child: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+      child: Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
     );
   }
 }

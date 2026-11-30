@@ -3,11 +3,15 @@ package com.ytdlp.yt_downloader
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -38,7 +42,12 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var progressSink: EventChannel.EventSink? = null
+    private var linkSink: EventChannel.EventSink? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+
+    /** A YouTube link handed over by another app's share sheet. */
+    @Volatile
+    private var pendingSharedLink: String? = null
 
     @Volatile
     private var initialized = false
@@ -76,6 +85,22 @@ class MainActivity : FlutterActivity() {
                 }
             })
 
+        // Links shared into TubeGrab while it is already running.
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "tubegrab/links")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    linkSink = events
+                    pendingSharedLink?.let { link ->
+                        pendingSharedLink = null
+                        events?.success(link)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    linkSink = null
+                }
+            })
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tubegrab/engine")
             .setMethodCallHandler { call, result -> dispatch(call, result) }
     }
@@ -97,6 +122,46 @@ class MainActivity : FlutterActivity() {
 
             "workDir" -> runAsync(result) { workDir().absolutePath }
 
+            "takeSharedLink" -> {
+                val link = pendingSharedLink
+                pendingSharedLink = null
+                result.success(link)
+            }
+
+            "networkType" -> result.success(networkType())
+
+            "saveSiblings" -> {
+                val path = call.argument<String>("path")
+                    ?: return result.error("BAD_ARGS", "path wajib diisi", null)
+                runAsync(result) { saveSiblings(path) }
+            }
+
+            "playlist" -> {
+                val url = call.argument<String>("url")
+                    ?: return result.error("BAD_ARGS", "url wajib diisi", null)
+                val limit = call.argument<Int>("limit") ?: 25
+                runAsync(result) {
+                    ensureInitialized()
+                    val deadline = System.currentTimeMillis() + 8_000
+                    while (updating && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(200)
+                    }
+                    val request = YoutubeDLRequest(url).apply {
+                        addOption("--dump-single-json")
+                        addOption("--flat-playlist")
+                        addOption("--yes-playlist")
+                        addOption("--playlist-end", limit.toString())
+                        addOption("--no-warnings")
+                        addOption("--no-colors")
+                        addOption("--socket-timeout", "20")
+                        if (cookiesFile.exists()) {
+                            addOption("--cookies", cookiesFile.absolutePath)
+                        }
+                    }
+                    YoutubeDL.getInstance().execute(request).out.trim()
+                }
+            }
+
             "analyze" -> {
                 val url = call.argument<String>("url")
                     ?: return result.error("BAD_ARGS", "url wajib diisi", null)
@@ -112,6 +177,30 @@ class MainActivity : FlutterActivity() {
                         addOption("--no-playlist")
                         addOption("--no-warnings")
                         addOption("--no-check-formats")
+                        addOption("--no-colors")
+                        addOption("--socket-timeout", "20")
+                        if (cookiesFile.exists()) {
+                            addOption("--cookies", cookiesFile.absolutePath)
+                        }
+                    }
+                    YoutubeDL.getInstance().execute(request).out.trim()
+                }
+            }
+
+            "search" -> {
+                val query = call.argument<String>("query")
+                    ?: return result.error("BAD_ARGS", "query wajib diisi", null)
+                val limit = call.argument<Int>("limit") ?: 15
+                runAsync(result) {
+                    ensureInitialized()
+                    val deadline = System.currentTimeMillis() + 8_000
+                    while (updating && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(200)
+                    }
+                    val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
+                        addOption("--dump-single-json")
+                        addOption("--flat-playlist")
+                        addOption("--no-warnings")
                         addOption("--no-colors")
                         addOption("--socket-timeout", "20")
                         if (cookiesFile.exists()) {
@@ -159,6 +248,17 @@ class MainActivity : FlutterActivity() {
                     if (tId == taskId) {
                         mainHandler.post {
                             pendingDownloadResult?.error("ENGINE_ERROR", cleanMessage(e), null)
+                            pendingDownloadResult = null
+                            pendingDownloadTaskId = null
+                        }
+                    }
+                }
+                // "Jeda" tapped on the notification: report it as a pause, not a
+                // failure, so the download can be resumed from its .part file.
+                DownloadService.onPause = { tId ->
+                    if (tId == taskId) {
+                        mainHandler.post {
+                            pendingDownloadResult?.error("PAUSED", "Unduhan dijeda", null)
                             pendingDownloadResult = null
                             pendingDownloadTaskId = null
                         }
@@ -258,6 +358,73 @@ class MainActivity : FlutterActivity() {
             "pickCookiesFile" -> pickCookiesFile(result)
 
             else -> result.notImplemented()
+        }
+    }
+
+    // -------------------------------------------------------------- lifecycle
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleSharedIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSharedIntent(intent)
+    }
+
+    /** Picks a YouTube link out of "Bagikan ke TubeGrab". */
+    private fun handleSharedIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val link = YOUTUBE_LINK.find(text)?.value ?: return
+        val sink = linkSink
+        if (sink != null) {
+            mainHandler.post { sink.success(link) }
+        } else {
+            pendingSharedLink = link
+        }
+    }
+
+    private fun networkType(): String {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "none"
+        val capabilities = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+            ?: return "none"
+        return when {
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            // Ethernet behaves like an unmetered connection for our purposes.
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            else -> "other"
+        }
+    }
+
+    /**
+     * Publishes subtitle/thumbnail files that yt-dlp wrote next to the media
+     * file. Returns the locators so the app can list them with the download.
+     */
+    private fun saveSiblings(mainPath: String): List<Map<String, Any?>> {
+        val main = File(mainPath)
+        val dir = main.parentFile ?: return emptyList()
+        val stem = main.name.substringBeforeLast('.')
+        val allowed = setOf("srt", "vtt", "ass", "jpg", "jpeg", "png", "webp")
+        val siblings = dir.listFiles()
+            ?.filter { file ->
+                file.isFile &&
+                    file.absolutePath != main.absolutePath &&
+                    !file.name.endsWith(".part") &&
+                    file.name.substringBeforeLast('.').startsWith(stem) &&
+                    file.extension.lowercase() in allowed
+            }
+            ?: return emptyList()
+        return siblings.mapNotNull { file ->
+            runCatching {
+                val mime = guessMime(file.absolutePath)
+                val locator = saveToDownloads(file.absolutePath, mime, file.name)
+                mapOf("name" to file.name, "locator" to locator, "mime" to mime)
+            }.getOrNull()
         }
     }
 
@@ -534,6 +701,7 @@ class MainActivity : FlutterActivity() {
 
     private fun guessMime(path: String): String {
         val ext = path.substringAfterLast('.', "").lowercase()
+        if (ext in listOf("srt", "vtt", "ass")) return "text/plain"
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: if (ext in listOf("mkv", "webm")) "video/*" else "*/*"
     }
@@ -629,6 +797,10 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private val YOUTUBE_LINK = Regex(
+            """https?://(?:[A-Za-z0-9-]+\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/\S+"""
+        )
+
         private const val TAG = "TubeGrab"
         private const val FOLDER_NAME = "TubeGrab"
         private const val STORAGE_PERMISSION_REQUEST = 4711

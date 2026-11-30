@@ -21,6 +21,8 @@ class ResultScreen extends StatefulWidget {
 class _ResultScreenState extends State<ResultScreen> {
   late final Map<DownloadKind, List<DownloadOption>> _options;
 
+  AppPalette get c => AppPalette.of(context);
+
   DownloadKind _kind = DownloadKind.videoAudio;
   DownloadOption? _selected;
 
@@ -70,22 +72,24 @@ class _ResultScreenState extends State<ResultScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     final options = _options[_kind]!;
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: c.background,
       bottomNavigationBar: _buildBottomBar(),
       body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
+        physics: BouncingScrollPhysics(),
         slivers: [
           SliverAppBar(
             pinned: true,
             expandedHeight: 216,
-            backgroundColor: AppColors.background,
+            backgroundColor: c.background,
             surfaceTintColor: Colors.transparent,
-            systemOverlayStyle: SystemUiOverlayStyle.light,
+            systemOverlayStyle:
+                c.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
             leadingWidth: 64,
             leading: Padding(
-              padding: const EdgeInsets.only(left: 16),
+              padding: EdgeInsets.only(left: 16),
               child: Center(
                 child: _RoundIconButton(
                   icon: Icons.arrow_back_rounded,
@@ -99,14 +103,14 @@ class _ResultScreenState extends State<ResultScreen> {
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+            padding: EdgeInsets.fromLTRB(20, 18, 20, 8),
             sliver: SliverList.list(
               children: [
                 Text(
                   widget.info.title,
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.32, letterSpacing: -0.3),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.32, letterSpacing: -0.3),
                 ),
-                const SizedBox(height: 12),
+                SizedBox(height: 12),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
@@ -120,31 +124,31 @@ class _ResultScreenState extends State<ResultScreen> {
                       _MetaPill(icon: Icons.calendar_today_rounded, label: formatUploadDate(widget.info.uploadedAt)),
                   ],
                 ),
-                const SizedBox(height: 22),
+                SizedBox(height: 22),
                 _buildModeSelector(),
-                const SizedBox(height: 8),
+                SizedBox(height: 8),
                 Text(
                   _kindHint(),
-                  style: const TextStyle(fontSize: 11, color: AppColors.faint, height: 1.4),
+                  style: TextStyle(fontSize: 11, color: c.faint, height: 1.4),
                 ),
-                const SizedBox(height: 18),
+                SizedBox(height: 18),
                 if (options.isEmpty)
                   _buildNoFormats()
                 else
                   for (final option in options)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
+                      padding: EdgeInsets.only(bottom: 10),
                       child: _QualityTile(
                         option: option,
                         selected: _selected == option,
                         onTap: () => setState(() => _selected = option),
                       ),
                     ),
-                const SizedBox(height: 12),
+                SizedBox(height: 12),
                 Row(
                   children: [
-                    const Icon(Icons.info_outline_rounded, size: 13, color: AppColors.faint),
-                    const SizedBox(width: 7),
+                    Icon(Icons.info_outline_rounded, size: 13, color: c.faint),
+                    SizedBox(width: 7),
                     Expanded(
                       child: Text(
                         _kind == DownloadKind.videoAudio
@@ -152,7 +156,7 @@ class _ResultScreenState extends State<ResultScreen> {
                             : _kind == DownloadKind.videoOnly
                                 ? 'Berkas berisi gambar saja; tidak ada suara di dalamnya.'
                                 : 'Audio diekstrak dengan FFmpeg sesuai format yang dipilih.',
-                        style: const TextStyle(fontSize: 10.5, color: AppColors.faint, height: 1.45),
+                        style: TextStyle(fontSize: 10.5, color: c.faint, height: 1.45),
                       ),
                     ),
                   ],
@@ -172,18 +176,18 @@ class _ResultScreenState extends State<ResultScreen> {
       fit: StackFit.expand,
       children: [
         if (info.thumbnail.isEmpty)
-          const DecoratedBox(
+          DecoratedBox(
             decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [AppColors.surfaceAlt, AppColors.surface]),
+              gradient: LinearGradient(colors: [c.surfaceAlt, c.surface]),
             ),
           )
         else
           Image.network(
             info.thumbnail,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const DecoratedBox(
+            errorBuilder: (_, _, _) => DecoratedBox(
               decoration: BoxDecoration(
-                gradient: LinearGradient(colors: [AppColors.surfaceAlt, AppColors.surface]),
+                gradient: LinearGradient(colors: [c.surfaceAlt, c.surface]),
               ),
             ),
           ),
@@ -193,11 +197,11 @@ class _ResultScreenState extends State<ResultScreen> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                AppColors.background.withValues(alpha: 0.45),
-                AppColors.background.withValues(alpha: 0.2),
-                AppColors.background,
+                c.background.withValues(alpha: 0.45),
+                c.background.withValues(alpha: 0.2),
+                c.background,
               ],
-              stops: const [0, 0.55, 1],
+              stops: [0, 0.55, 1],
             ),
           ),
         ),
@@ -206,7 +210,7 @@ class _ResultScreenState extends State<ResultScreen> {
             right: 20,
             bottom: 18,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: Colors.black.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(7),
@@ -214,7 +218,7 @@ class _ResultScreenState extends State<ResultScreen> {
               ),
               child: Text(
                 formatDuration(info.duration),
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
               ),
             ),
           ),
@@ -224,11 +228,11 @@ class _ResultScreenState extends State<ResultScreen> {
 
   Widget _buildModeSelector() {
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: c.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.stroke),
+        border: Border.all(color: c.stroke),
       ),
       child: Row(
         children: [
@@ -260,16 +264,16 @@ class _ResultScreenState extends State<ResultScreen> {
   Widget _buildNoFormats() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: c.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.stroke),
+        border: Border.all(color: c.stroke),
       ),
-      child: const Text(
+      child: Text(
         'Format ini tidak tersedia untuk video tersebut. Coba pilihan lain.',
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5),
+        style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
       ),
     );
   }
@@ -277,14 +281,14 @@ class _ResultScreenState extends State<ResultScreen> {
   Widget _buildBottomBar() {
     final option = _selected;
     return Container(
-      decoration: const BoxDecoration(
-        color: AppColors.background,
-        border: Border(top: BorderSide(color: AppColors.stroke)),
+      decoration: BoxDecoration(
+        color: c.background,
+        border: Border(top: BorderSide(color: c.stroke)),
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -292,34 +296,34 @@ class _ResultScreenState extends State<ResultScreen> {
                 children: [
                   Text(
                     option?.container ?? 'PILIH FORMAT',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 9.5,
                       letterSpacing: 1.4,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.faint,
+                      color: c.faint,
                     ),
                   ),
-                  const Spacer(),
+                  Spacer(),
                   Text(
                     option?.sizeLabel ?? '—',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.muted),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: option == null ? null : _startDownload,
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  style: FilledButton.styleFrom(minimumSize: Size.fromHeight(52)),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.download_rounded, size: 19),
-                      const SizedBox(width: 8),
+                      Icon(Icons.download_rounded, size: 19),
+                      SizedBox(width: 8),
                       Flexible(
                         child: Text(
                           'Unduh ${option?.title ?? ''}',
@@ -360,17 +364,18 @@ class _ModeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return Opacity(
       opacity: enabled ? 1 : 0.35,
       child: GestureDetector(
         onTap: enabled ? onTap : null,
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: Duration(milliseconds: 160),
           curve: Curves.easeOut,
           height: 46,
           decoration: BoxDecoration(
-            color: selected ? AppColors.accent : Colors.transparent,
+            color: selected ? c.accent : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
@@ -379,8 +384,8 @@ class _ModeTab extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(_icon, size: 14, color: selected ? Colors.white : AppColors.muted),
-                  const SizedBox(width: 5),
+                  Icon(_icon, size: 14, color: selected ? Colors.white : c.muted),
+                  SizedBox(width: 5),
                   Flexible(
                     child: Text(
                       kind.label,
@@ -389,13 +394,13 @@ class _ModeTab extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : AppColors.muted,
+                        color: selected ? Colors.white : c.muted,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 1),
+              SizedBox(height: 1),
               Text(
                 kind.hint,
                 maxLines: 1,
@@ -403,7 +408,7 @@ class _ModeTab extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 8.5,
                   letterSpacing: 0.2,
-                  color: selected ? Colors.white.withValues(alpha: 0.72) : AppColors.faint,
+                  color: selected ? Colors.white.withValues(alpha: 0.72) : c.faint,
                 ),
               ),
             ],
@@ -423,18 +428,19 @@ class _QualityTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return Material(
-      color: selected ? AppColors.accent.withValues(alpha: 0.08) : AppColors.surface,
+      color: selected ? c.accent.withValues(alpha: 0.08) : c.surface,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          padding: EdgeInsets.fromLTRB(14, 12, 14, 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: selected ? AppColors.accent.withValues(alpha: 0.75) : AppColors.stroke,
+              color: selected ? c.accent.withValues(alpha: 0.75) : c.stroke,
             ),
           ),
           child: Row(
@@ -453,33 +459,33 @@ class _QualityTile extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
-                            color: selected ? AppColors.text : AppColors.text.withValues(alpha: 0.9),
+                            color: selected ? c.text : c.text.withValues(alpha: 0.9),
                           ),
                         ),
                         if (option.badge.isNotEmpty) _MiniChip(option.badge, highlighted: selected),
                         _MiniChip(option.container),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: 4),
                     Text(
                       option.subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                      style: TextStyle(fontSize: 11, color: c.muted),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                     formatBytes(option.bytes),
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.muted),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.muted),
                   ),
-                  const SizedBox(height: 7),
+                  SizedBox(height: 7),
                   _RadioDot(selected: selected),
                 ],
               ),
@@ -498,18 +504,19 @@ class _RadioDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return Container(
       width: 18,
       height: 18,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         border: Border.all(
-          color: selected ? AppColors.accent : AppColors.stroke,
+          color: selected ? c.accent : c.stroke,
           width: selected ? 1.6 : 1.2,
         ),
-        color: selected ? AppColors.accent : Colors.transparent,
+        color: selected ? c.accent : Colors.transparent,
       ),
-      child: selected ? const Icon(Icons.check_rounded, size: 12, color: Colors.white) : null,
+      child: selected ? Icon(Icons.check_rounded, size: 12, color: Colors.white) : null,
     );
   }
 }
@@ -522,13 +529,14 @@ class _MiniChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
-        color: highlighted ? AppColors.accent.withValues(alpha: 0.18) : AppColors.surfaceAlt,
+        color: highlighted ? c.accent.withValues(alpha: 0.18) : c.surfaceAlt,
         borderRadius: BorderRadius.circular(5),
         border: Border.all(
-          color: highlighted ? AppColors.accent.withValues(alpha: 0.4) : AppColors.stroke,
+          color: highlighted ? c.accent.withValues(alpha: 0.4) : c.stroke,
         ),
       ),
       child: Text(
@@ -537,7 +545,7 @@ class _MiniChip extends StatelessWidget {
           fontSize: 9,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.3,
-          color: highlighted ? AppColors.accent : AppColors.muted,
+          color: highlighted ? c.accent : c.muted,
         ),
       ),
     );
@@ -552,25 +560,26 @@ class _MetaPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: c.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.stroke),
+        border: Border.all(color: c.stroke),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 11, color: AppColors.faint),
-          const SizedBox(width: 5),
+          Icon(icon, size: 11, color: c.faint),
+          SizedBox(width: 5),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
+            constraints: BoxConstraints(maxWidth: 160),
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10.5, color: AppColors.muted, fontWeight: FontWeight.w500),
+              style: TextStyle(fontSize: 10.5, color: c.muted, fontWeight: FontWeight.w500),
             ),
           ),
         ],
@@ -589,9 +598,9 @@ class _RoundIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.black.withValues(alpha: 0.45),
-      shape: const CircleBorder(side: BorderSide(color: Colors.white24)),
+      shape: CircleBorder(side: BorderSide(color: Colors.white24)),
       child: InkWell(
-        customBorder: const CircleBorder(),
+        customBorder: CircleBorder(),
         onTap: onTap,
         child: SizedBox(
           width: 38,

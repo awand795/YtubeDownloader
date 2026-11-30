@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../models/download_item.dart';
+import '../models/search_hit.dart';
+
 /// Raised for anything the native yt-dlp engine reports.
 class EngineException implements Exception {
   EngineException(this.message, {this.code});
@@ -52,8 +55,59 @@ class YtEngine {
 
   static const MethodChannel _channel = MethodChannel('tubegrab/engine');
   static const EventChannel _events = EventChannel('tubegrab/progress');
+  static const EventChannel _links = EventChannel('tubegrab/links');
 
   Stream<EngineProgress>? _progressStream;
+  Stream<String>? _sharedLinkStream;
+
+  /// YouTube links shared into the app while it is already open.
+  Stream<String> get sharedLinks {
+    return _sharedLinkStream ??= _links.receiveBroadcastStream().map(
+          (event) => event is String ? event : '',
+        ).where((link) => link.isNotEmpty);
+  }
+
+  /// A link that launched the app before any listener was attached.
+  Future<String?> takeSharedLink() => _invoke<String>('takeSharedLink');
+
+  /// "wifi", "mobile", "other" or "none".
+  Future<String> networkType() async {
+    final type = await _invoke<String>('networkType');
+    return type ?? 'none';
+  }
+
+  /// Publishes subtitle/thumbnail files written next to [path].
+  Future<List<DownloadExtra>> saveSiblings(String path) async {
+    final raw = await _invoke<List<Object?>>('saveSiblings', {'path': path});
+    if (raw == null) return const [];
+    return raw
+        .whereType<Map>()
+        .map((map) => DownloadExtra.fromJson(map.cast<String, dynamic>()))
+        .where((extra) => extra.locator.isNotEmpty)
+        .toList();
+  }
+
+  /// Flat list of playlist entries (id, title, duration, thumbnail).
+  Future<List<SearchHit>> playlist(String url, {int limit = 25}) async {
+    final raw = await _invoke<String>('playlist', {'url': url, 'limit': limit});
+    if (raw == null || raw.isEmpty) {
+      throw EngineException('Playlist tidak mengembalikan data.');
+    }
+    final start = raw.indexOf('{');
+    final end = raw.lastIndexOf('}');
+    if (start < 0 || end <= start) {
+      throw EngineException('Format playlist tidak dikenali.');
+    }
+    final decoded = jsonDecode(raw.substring(start, end + 1));
+    if (decoded is! Map) throw EngineException('Format playlist tidak dikenali.');
+    final entries = decoded['entries'];
+    if (entries is! List) return const [];
+    return entries
+        .whereType<Map>()
+        .map((entry) => SearchHit.fromJson(entry.cast<String, dynamic>()))
+        .where((hit) => hit.id.isNotEmpty)
+        .toList();
+  }
 
   Stream<EngineProgress> get progress {
     return _progressStream ??= _events.receiveBroadcastStream().map((event) {
@@ -112,6 +166,30 @@ class YtEngine {
       throw EngineException('Format data tidak dikenali.');
     }
     return decoded;
+  }
+
+  /// Searches YouTube by title through `ytsearch`, without downloading.
+  Future<List<SearchHit>> search(String query, {int limit = 15}) async {
+    final raw = await _invoke<String>('search', {'query': query, 'limit': limit});
+    if (raw == null || raw.isEmpty) {
+      throw EngineException('YouTube tidak mengembalikan hasil pencarian.');
+    }
+    final start = raw.indexOf('{');
+    final end = raw.lastIndexOf('}');
+    if (start < 0 || end <= start) {
+      throw EngineException('Format hasil pencarian tidak dikenali.');
+    }
+    final decoded = jsonDecode(raw.substring(start, end + 1));
+    if (decoded is! Map) {
+      throw EngineException('Format hasil pencarian tidak dikenali.');
+    }
+    final entries = decoded['entries'];
+    if (entries is! List) return const [];
+    return entries
+        .whereType<Map>()
+        .map((entry) => SearchHit.fromJson(entry.cast<String, dynamic>()))
+        .where((hit) => hit.id.isNotEmpty)
+        .toList();
   }
 
   Future<String> download({

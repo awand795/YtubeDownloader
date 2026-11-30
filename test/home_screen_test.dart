@@ -3,11 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yt_downloader/main.dart';
 
 void main() {
-  testWidgets('link field accepts a pasted URL and can be cleared', (tester) async {
+  testWidgets('a pasted URL switches the action to analysing a link', (tester) async {
     await tester.pumpWidget(const TubeGrabApp());
     await tester.pump();
 
-    expect(find.text('Belum ada unduhan'), findsOneWidget);
+    // The empty state is rendered on both the home and the downloads tab.
+    expect(find.text('Belum ada unduhan'), findsWidgets);
 
     await tester.enterText(find.byType(TextField), 'https://youtu.be/0wemf5SZkW4');
     await tester.pump();
@@ -16,16 +17,28 @@ void main() {
     // The paste button is replaced by a clear button once there is text.
     expect(find.byIcon(Icons.close_rounded), findsOneWidget);
     expect(find.text('Tempel'), findsNothing);
+    expect(find.text('Analisa tautan'), findsOneWidget);
   });
 
-  testWidgets('invalid link shows a hint instead of navigating', (tester) async {
+  testWidgets('an empty field asks for a title or a link', (tester) async {
     await tester.pumpWidget(const TubeGrabApp());
     await tester.pump();
 
-    await tester.enterText(find.byType(TextField), 'bukan tautan');
-    await tester.tap(find.text('Analisa tautan'));
+    expect(find.text('Cari video'), findsOneWidget);
+    await tester.tap(find.text('Cari video'));
     await tester.pump();
 
-    expect(find.text('Tempel tautan video YouTube yang valid'), findsOneWidget);
+    expect(find.text('Tulis judul video atau tempel tautan YouTube.'), findsOneWidget);
+  });
+
+  testWidgets('a keyword keeps the button in search mode', (tester) async {
+    await tester.pumpWidget(const TubeGrabApp());
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextField), 'lofi hip hop');
+    await tester.pump();
+
+    expect(find.text('Cari video'), findsOneWidget);
+    expect(find.text('Analisa tautan'), findsNothing);
   });
 }

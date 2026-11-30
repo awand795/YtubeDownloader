@@ -32,6 +32,7 @@ class DownloadService : Service() {
     companion object {
         const val ACTION_START = "com.ytdlp.yt_downloader.DOWNLOAD_START"
         const val ACTION_CANCEL = "com.ytdlp.yt_downloader.DOWNLOAD_CANCEL"
+        const val ACTION_PAUSE = "com.ytdlp.yt_downloader.DOWNLOAD_PAUSE"
 
         const val EXTRA_URL = "url"
         const val EXTRA_ARGS = "args"
@@ -49,6 +50,7 @@ class DownloadService : Service() {
         @Volatile var onProgress: ((taskId: String, progress: Float, eta: Int, line: String) -> Unit)? = null
         @Volatile var onComplete: ((taskId: String, path: String) -> Unit)? = null
         @Volatile var onError: ((taskId: String, error: Throwable) -> Unit)? = null
+        @Volatile var onPause: ((taskId: String) -> Unit)? = null
         @Volatile var currentTaskId: String? = null
     }
 
@@ -63,6 +65,16 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PAUSE -> {
+                val id = intent.getStringExtra(EXTRA_TASK_ID) ?: currentTaskIdLocal
+                if (id != null) {
+                    try { YoutubeDL.getInstance().destroyProcessById(id) } catch (_: Throwable) {}
+                    onPause?.invoke(id)
+                }
+                stopForegroundCompat()
+                stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_CANCEL -> {
                 val id = intent.getStringExtra(EXTRA_TASK_ID) ?: currentTaskIdLocal
                 if (id != null) {
@@ -145,6 +157,8 @@ class DownloadService : Service() {
             addOption("--socket-timeout", "20")
             addOption("--retries", "10")
             addOption("--fragment-retries", "15")
+            // Resume from the .part left behind by a paused download.
+            addOption("--continue")
             // YouTube serves video in fragments; fetching several at once is the
             // main throughput lever on a fast connection.
             addOption("--concurrent-fragments", "8")
@@ -247,6 +261,14 @@ class DownloadService : Service() {
             this, 0, cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val pauseIntent = Intent(this, DownloadService::class.java).apply {
+            action = ACTION_PAUSE
+            putExtra(EXTRA_TASK_ID, taskId)
+        }
+        val pausePending = PendingIntent.getService(
+            this, 1, pauseIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("TubeGrab")
@@ -254,6 +276,7 @@ class DownloadService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(100, progress.coerceIn(0, 100), progress <= 0)
+            .addAction(android.R.drawable.ic_media_pause, "Jeda", pausePending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Batal", cancelPending)
             .build()
     }
