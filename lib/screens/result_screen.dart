@@ -108,7 +108,7 @@ class _ResultScreenState extends State<ResultScreen> {
               children: [
                 Text(
                   widget.info.title,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.32, letterSpacing: -0.3),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.32, letterSpacing: -0.3, color: c.text),
                 ),
                 SizedBox(height: 12),
                 Wrap(

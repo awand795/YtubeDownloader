@@ -71,7 +71,7 @@ class ActiveDownloadCard extends StatelessWidget {
                       task.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.3),
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.3, color: c.text),
                     ),
                     SizedBox(height: 4),
                     Row(

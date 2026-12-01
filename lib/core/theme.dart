@@ -145,24 +145,27 @@ ThemeData buildAppTheme({Brightness brightness = Brightness.dark}) {
   final textTheme = base.textTheme
       .apply(bodyColor: palette.text, displayColor: palette.text)
       .copyWith(
-        headlineSmall: const TextStyle(
+        headlineSmall: TextStyle(
           fontSize: 22,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.6,
           height: 1.2,
+          color: palette.text,
         ),
-        titleMedium: const TextStyle(
+        titleMedium: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.2,
+          color: palette.text,
         ),
-        titleSmall: const TextStyle(
+        titleSmall: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w600,
+          color: palette.text,
         ),
-        bodyMedium: const TextStyle(fontSize: 13.5, height: 1.4),
+        bodyMedium: TextStyle(fontSize: 13.5, height: 1.4, color: palette.text),
         bodySmall: TextStyle(fontSize: 12, height: 1.35, color: palette.muted),
-        labelLarge: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: palette.text),
         labelSmall: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
