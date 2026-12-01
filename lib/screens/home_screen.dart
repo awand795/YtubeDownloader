@@ -466,21 +466,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           width: 42,
           height: 42,
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [c.accent, c.accentWarm],
-            ),
             borderRadius: BorderRadius.circular(14),
             boxShadow: [
               BoxShadow(
-                color: c.accent.withValues(alpha: 0.28),
-                blurRadius: 22,
-                offset: const Offset(0, 8),
+                color: Colors.black.withValues(alpha: 0.18),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
               ),
             ],
           ),
-          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 27),
+          clipBehavior: Clip.antiAlias,
+          child: Image.asset(
+            'assets/logo.png',
+            width: 42,
+            height: 42,
+            fit: BoxFit.cover,
+          ),
         ),
         const SizedBox(width: 12),
         Column(
