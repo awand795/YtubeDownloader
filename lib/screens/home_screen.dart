@@ -477,7 +477,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           clipBehavior: Clip.antiAlias,
           child: Image.asset(
-            'assets/logo.png',
+            'assets/logo_cropped.png',
             width: 42,
             height: 42,
             fit: BoxFit.cover,
