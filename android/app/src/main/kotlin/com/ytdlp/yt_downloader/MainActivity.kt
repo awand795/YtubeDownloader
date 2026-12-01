@@ -802,7 +802,7 @@ class MainActivity : FlutterActivity() {
         )
 
         private const val TAG = "TubeGrab"
-        private const val FOLDER_NAME = "TubeGrab"
+        private const val FOLDER_NAME = "YtubeDownloader"
         private const val STORAGE_PERMISSION_REQUEST = 4711
         private const val UPDATE_INTERVAL_MS = 12 * 60 * 60 * 1000L
         private const val COOKIES_PICK_REQUEST = 9001

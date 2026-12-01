@@ -119,7 +119,7 @@ class DownloadTask {
         return 'Dijeda · lanjutkan kapan saja';
       case TaskStatus.done:
         return locator != null && locator!.startsWith('content://')
-            ? 'Tersimpan di Download/TubeGrab'
+            ? 'Tersimpan di Download/YtubeDownloader'
             : 'Tersimpan di penyimpanan aplikasi';
       case TaskStatus.failed:
         return error ?? 'Unduhan gagal';

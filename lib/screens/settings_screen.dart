@@ -271,7 +271,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: 'Mesin unduhan',
       children: [
         Text(
-          'TubeGrab menjalankan yt-dlp langsung di perangkat Anda, tanpa server perantara. '
+                     'YtubeDownloader menjalankan yt-dlp langsung di perangkat Anda, tanpa server perantara. '
           'Mesin diperbarui otomatis agar tetap kompatibel dengan perubahan YouTube.',
           style: TextStyle(fontSize: 11.5, height: 1.5, color: c.muted),
         ),
@@ -539,12 +539,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       icon: Icons.info_outline_rounded,
       title: 'Tentang',
       children: [
-        _infoRow('Aplikasi', 'TubeGrab 1.0.0'),
+                 _infoRow('Aplikasi', 'YtubeDownloader 1.0.0'),
         const SizedBox(height: 8),
         _infoRow('Mesin', 'yt-dlp ${_status?.version ?? '—'} · FFmpeg'),
         const SizedBox(height: 10),
         Text(
-          'Gunakan hanya untuk konten yang Anda miliki haknya. TubeGrab tidak berafiliasi dengan YouTube.',
+                     'Gunakan hanya untuk konten yang Anda miliki haknya. YtubeDownloader tidak berafiliasi dengan YouTube.',
           style: TextStyle(fontSize: 10.5, height: 1.4, color: c.faint),
         ),
       ],

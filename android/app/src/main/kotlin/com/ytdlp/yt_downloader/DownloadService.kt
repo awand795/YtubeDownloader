@@ -251,7 +251,7 @@ class DownloadService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Unduhan TubeGrab",
+                "Unduhan YtubeDownloader",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply { description = "Progres unduhan video" }
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
@@ -278,7 +278,7 @@ class DownloadService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("TubeGrab")
+            .setContentTitle("YtubeDownloader")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

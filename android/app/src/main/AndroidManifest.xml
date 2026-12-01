@@ -10,7 +10,7 @@
         android:maxSdkVersion="28" />
 
     <application
-        android:label="TubeGrab"
+        android:label="YtubeDownloader"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:extractNativeLibs="true"

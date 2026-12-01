@@ -442,7 +442,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Gunakan hanya untuk konten yang Anda miliki haknya. TubeGrab tidak berafiliasi dengan YouTube.',
+                                                         'Gunakan hanya untuk konten yang Anda miliki haknya. YtubeDownloader tidak berafiliasi dengan YouTube.',
                             style: TextStyle(fontSize: 10.5, height: 1.4, color: c.faint),
                           ),
                         ),
@@ -486,7 +486,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('TubeGrab', style: Theme.of(context).textTheme.headlineSmall),
+                         Text('YtubeDownloader', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 2),
             Text(
               'YOUTUBE DOWNLOADER',

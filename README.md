@@ -1,4 +1,4 @@
-# TubeGrab — YouTube Downloader (Flutter, Android)
+# YtubeDownloader — YouTube Downloader (Flutter, Android)
 
 Aplikasi Android untuk mengunduh video YouTube dengan pilihan format:
 
@@ -6,7 +6,7 @@ Aplikasi Android untuk mengunduh video YouTube dengan pilihan format:
 - **Video saja** — berkas gambar tanpa trek suara, untuk diedit ulang.
 - **Audio saja** — M4A kualitas asli atau MP3 128/192/320 kbps.
 
-Unduhan disimpan ke folder **Download/TubeGrab**, lengkap dengan riwayat, progres, ETA, dan tombol buka/bagikan/hapus.
+Unduhan disimpan ke folder **Download/YtubeDownloader**, lengkap dengan riwayat, progres, ETA, dan tombol buka/bagikan/hapus.
 
 Unduhan berjalan di **foreground service** sehingga tetap lanjut saat aplikasi ditinggalkan atau layar dimatikan. Service berhenti sendiri begitu tidak ada unduhan aktif, jadi aplikasi tidak memakai baterai saat menganggur.
 
@@ -18,7 +18,7 @@ Fitur pendukung:
 - **Riwayat terpisah per jenis** — filter Semua / Video / Video saja / Audio beserta jumlah dan total ukurannya.
 - **Antrean** — banyak unduhan sekaligus (dijalankan berurutan), bisa **jeda** dan **lanjut** tanpa mengulang dari awal karena memakai berkas `.part`.
 - **Tombol notifikasi** — jeda atau batal langsung dari notifikasi.
-- **Bagikan ke TubeGrab** — tautan YouTube dari aplikasi lain otomatis masuk ke kolom pencarian; tautan di clipboard juga terdeteksi.
+- **Bagikan ke YtubeDownloader** — tautan YouTube dari aplikasi lain otomatis masuk ke kolom pencarian; tautan di clipboard juga terdeteksi.
 - **Playlist** — pilih beberapa video dalam playlist lalu unduh sekaligus (HD atau audio).
 - **Subtitle & thumbnail** — opsional, disimpan bersama video sebagai `.srt` dan `.jpg`.
 - **Pemutar internal** dan **kelola penyimpanan** (total ukuran, hapus massal).

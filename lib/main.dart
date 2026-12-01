@@ -13,11 +13,11 @@ void main() {
   CrashLog.install();
   unawaited(AppSettings.instance.load());
   unawaited(DownloadManager.instance.load());
-  runApp(const TubeGrabApp());
+  runApp(const YtubeDownloaderApp());
 }
 
-class TubeGrabApp extends StatelessWidget {
-  const TubeGrabApp({super.key});
+class YtubeDownloaderApp extends StatelessWidget {
+  const YtubeDownloaderApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +25,7 @@ class TubeGrabApp extends StatelessWidget {
       listenable: AppSettings.instance,
       builder: (context, _) {
         return MaterialApp(
-          title: 'TubeGrab',
+                     title: 'YtubeDownloader',
           debugShowCheckedModeBanner: false,
           theme: buildAppTheme(brightness: Brightness.light),
           darkTheme: buildAppTheme(),

@@ -102,7 +102,7 @@ object YtDlpUpdater {
             val conn = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 20_000
-                setRequestProperty("User-Agent", "TubeGrab")
+                setRequestProperty("User-Agent", "YtubeDownloader")
                 setRequestProperty("Accept", "application/vnd.github+json")
             }
             try {
@@ -139,7 +139,7 @@ object YtDlpUpdater {
                     instanceFollowRedirects = true
                     connectTimeout = 30_000
                     readTimeout = 120_000
-                    setRequestProperty("User-Agent", "TubeGrab")
+                    setRequestProperty("User-Agent", "YtubeDownloader")
                 }
                 try {
                     if (conn.responseCode !in 200..299) {

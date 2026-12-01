@@ -4,7 +4,7 @@ import 'package:yt_downloader/main.dart';
 
 void main() {
   testWidgets('a pasted URL switches the action to analysing a link', (tester) async {
-    await tester.pumpWidget(const TubeGrabApp());
+    await tester.pumpWidget(const YtubeDownloaderApp());
     await tester.pump();
 
     // The empty state is rendered on both the home and the downloads tab.
@@ -21,7 +21,7 @@ void main() {
   });
 
   testWidgets('an empty field asks for a title or a link', (tester) async {
-    await tester.pumpWidget(const TubeGrabApp());
+    await tester.pumpWidget(const YtubeDownloaderApp());
     await tester.pump();
 
     expect(find.text('Cari video'), findsOneWidget);
@@ -32,7 +32,7 @@ void main() {
   });
 
   testWidgets('a keyword keeps the button in search mode', (tester) async {
-    await tester.pumpWidget(const TubeGrabApp());
+    await tester.pumpWidget(const YtubeDownloaderApp());
     await tester.pump();
 
     await tester.enterText(find.byType(TextField), 'lofi hip hop');
