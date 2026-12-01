@@ -102,7 +102,9 @@ class DownloadService : Service() {
                         ensureInitialized()
                         val path = runDownload(url, args, taskId, template) { progress, eta, line ->
                             mainHandler.post {
-                                updateNotification(taskId, progress.toInt(), progressText(line))
+                                // startForeground (not just notify) is the reliable way to
+                                // refresh a foreground-service notification on every OEM.
+                                updateNotification(taskId, progress.toInt(), progressText(progress, line))
                                 onProgress?.invoke(taskId, progress, eta, line)
                             }
                         }
@@ -193,8 +195,13 @@ class DownloadService : Service() {
     }
 
     /** "45% · 2,1 MB/s · 820 MB / 1,8 GB" from a yt-dlp download line. */
-    private fun progressText(line: String): String {
-        val match = PROGRESS_LINE.find(line) ?: return line.ifBlank { "Mengunduh…" }.take(80)
+    private fun progressText(progress: Float, line: String): String {
+        val match = PROGRESS_LINE.find(line)
+        if (match == null) {
+            // Fall back to the raw line (which still carries the speed) instead
+            // of a generic label, so the user always sees something useful.
+            return if (line.isNotBlank()) line.take(80) else "Mengunduh… ${progress.toInt()}%"
+        }
         val percent = match.groupValues[1].toDoubleOrNull() ?: return line.take(80)
         val totalValue = match.groupValues[2].toDoubleOrNull() ?: 0.0
         val unit = match.groupValues[3]
@@ -282,8 +289,9 @@ class DownloadService : Service() {
     }
 
     private fun updateNotification(taskId: String, progress: Int, text: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification(taskId, progress, text))
+        // Updating via startForeground keeps the progress bar in sync on devices
+        // where NotificationManager.notify() is throttled for foreground notifs.
+        startForeground(NOTIF_ID, buildNotification(taskId, progress, text))
     }
 
     private fun stopForegroundCompat() {
