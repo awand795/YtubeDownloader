@@ -1,0 +1,465 @@
+// Antarmuka YtubeDownloader: tiga tab (Cari, Unduhan, Pengaturan).
+
+import { VerticalBox, HorizontalBox, Button, LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct HitRow {
+    idx: int,
+    title: string,
+    meta: string,
+}
+
+export struct QualityRow {
+    idx: int,
+    label: string,
+    detail: string,
+    size: string,
+}
+
+export struct JobRow {
+    id: int,
+    title: string,
+    detail: string,
+    progress: float,
+}
+
+export struct HistoryRow {
+    idx: int,
+    title: string,
+    detail: string,
+}
+
+component TabButton inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> active: false;
+    callback pressed;
+    height: 40px;
+    border-radius: 10px;
+    background: active ? #2563eb : transparent;
+
+    TouchArea {
+        clicked => { root.pressed(); }
+    }
+
+    Text {
+        text: root.text;
+        color: root.active ? white : #6b7280;
+        font-size: 13px;
+        font-weight: root.active ? 700 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component SectionTitle inherits Text {
+    font-size: 12px;
+    font-weight: 700;
+    color: #6b7280;
+    height: 22px;
+    vertical-alignment: bottom;
+}
+
+export component AppWindow inherits Window {
+    title: "YtubeDownloader";
+    preferred-width: 420px;
+    preferred-height: 880px;
+    min-width: 320px;
+    min-height: 480px;
+    background: #ffffff;
+
+    in-out property <int> tab: 0;
+    in-out property <string> status: "";
+    in-out property <bool> busy: false;
+
+    // --- pencarian & analisa
+    in-out property <string> input-text: "";
+    in-out property <[HitRow]> hits;
+    in-out property <bool> has-info: false;
+    in-out property <string> info-title: "";
+    in-out property <string> info-uploader: "";
+    in-out property <string> info-meta: "";
+    in-out property <image> thumb;
+    in-out property <int> kind: 0;
+    in-out property <[QualityRow]> qualities;
+
+    // --- unduhan
+    in-out property <[JobRow]> jobs;
+    in-out property <[HistoryRow]> history;
+    in-out property <string> history-summary: "";
+
+    // --- pengaturan
+    in-out property <string> storage-path: "";
+    in-out property <string> storage-summary: "";
+
+    callback do-search(string);
+    callback do-analyze(string);
+    callback pick-hit(int);
+    callback set-kind(int);
+    callback start-download(int);
+    callback cancel-job(int);
+    callback remove-history(int);
+    callback clear-history();
+
+    VerticalBox {
+        padding: 14px;
+        spacing: 10px;
+
+        HorizontalBox {
+            height: 34px;
+            spacing: 8px;
+
+            Text {
+                text: "Ytube";
+                font-size: 19px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Downloader";
+                font-size: 19px;
+                font-weight: 300;
+                color: #2563eb;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.busy ? "bekerja…" : "rust";
+                font-size: 11px;
+                color: #9ca3af;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalBox {
+            height: 44px;
+            spacing: 6px;
+            TabButton { text: "Cari"; active: root.tab == 0; pressed => { root.tab = 0; } }
+            TabButton { text: "Unduhan"; active: root.tab == 1; pressed => { root.tab = 1; } }
+            TabButton { text: "Pengaturan"; active: root.tab == 2; pressed => { root.tab = 2; } }
+        }
+
+        // ------------------------------------------------------------ tab cari
+        if root.tab == 0 : ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                padding-right: 4px;
+
+                HorizontalBox {
+                    height: 42px;
+                    spacing: 8px;
+                    LineEdit {
+                        placeholder-text: "Tautan YouTube atau kata kunci…";
+                        text <=> root.input-text;
+                    }
+                    Button {
+                        text: root.input-text == "" ? "Cari" : "Cari / Analisa";
+                        width: 96px;
+                        clicked => {
+                            root.do-search(root.input-text);
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.status;
+                    color: #6b7280;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    visible: root.status != "";
+                }
+
+                if !root.has-info && root.hits.length > 0 : VerticalLayout {
+                    SectionTitle { text: "HASIL PENCARIAN"; }
+                    for hit in root.hits : Rectangle {
+                        height: 62px;
+                        border-radius: 12px;
+                        background: #f3f4f6;
+                        ta := TouchArea { clicked => { root.pick-hit(hit.idx); } }
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 3px;
+                            Text {
+                                text: hit.title;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: hit.meta;
+                                font-size: 11px;
+                                color: #6b7280;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                if root.has-info : VerticalLayout {
+                    spacing: 10px;
+
+                    Rectangle {
+                        border-radius: 14px;
+                        background: #f9fafb;
+                        border-width: 1px;
+                        border-color: #e5e7eb;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Image {
+                                source: root.thumb;
+                                image-fit: cover;
+                                height: parent.width * 9 / 16;
+                            }
+                            Text {
+                                text: root.info-title;
+                                font-size: 14px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.info-uploader;
+                                font-size: 11px;
+                                color: #6b7280;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.info-meta;
+                                font-size: 11px;
+                                color: #9ca3af;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    HorizontalBox {
+                        height: 38px;
+                        spacing: 6px;
+                        TabButton { text: "Video + Audio"; active: root.kind == 0; pressed => { root.set-kind(0); } }
+                        TabButton { text: "Video saja"; active: root.kind == 1; pressed => { root.set-kind(1); } }
+                        TabButton { text: "Audio saja"; active: root.kind == 2; pressed => { root.set-kind(2); } }
+                    }
+
+                    if root.qualities.length == 0 : Text {
+                        text: "Tidak ada pilihan untuk jenis ini. Coba jenis lain.";
+                        font-size: 12px;
+                        color: #9ca3af;
+                        wrap: word-wrap;
+                    }
+
+                    for quality in root.qualities : Rectangle {
+                        height: 58px;
+                        border-radius: 12px;
+                        background: #f3f4f6;
+                        HorizontalBox {
+                            padding-left: 12px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: center;
+                                Text {
+                                    text: quality.label;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: quality.detail;
+                                    font-size: 10px;
+                                    color: #6b7280;
+                                    overflow: elide;
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text {
+                                text: quality.size;
+                                font-size: 10px;
+                                color: #6b7280;
+                                vertical-alignment: center;
+                            }
+                            Button {
+                                text: "Unduh";
+                                width: 68px;
+                                clicked => { root.start-download(quality.idx); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --------------------------------------------------------- tab unduhan
+        if root.tab == 1 : ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                padding-right: 4px;
+
+                SectionTitle { text: "ANTREAN"; }
+
+                if root.jobs.length == 0 : Text {
+                    text: "Belum ada unduhan aktif.";
+                    font-size: 12px;
+                    color: #9ca3af;
+                    height: 32px;
+                    vertical-alignment: center;
+                }
+
+                for job in root.jobs : Rectangle {
+                    height: 74px;
+                    border-radius: 12px;
+                    background: #f3f4f6;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        HorizontalBox {
+                            spacing: 8px;
+                            Text {
+                                text: job.title;
+                                font-size: 12px;
+                                font-weight: 600;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Button {
+                                text: "Batal";
+                                width: 60px;
+                                clicked => { root.cancel-job(job.id); }
+                            }
+                        }
+                        Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: #e5e7eb;
+                            Rectangle {
+                                width: parent.width * job.progress;
+                                height: parent.height;
+                                border-radius: 3px;
+                                background: #2563eb;
+                            }
+                        }
+                        Text {
+                            text: job.detail;
+                            font-size: 10px;
+                            color: #6b7280;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle { height: 6px; }
+
+                HorizontalBox {
+                    SectionTitle { text: "RIWAYAT"; horizontal-stretch: 1; }
+                    Button {
+                        text: "Hapus semua";
+                        width: 96px;
+                        clicked => { root.clear-history(); }
+                    }
+                }
+
+                Text {
+                    text: root.history-summary;
+                    font-size: 11px;
+                    color: #9ca3af;
+                }
+
+                for entry in root.history : Rectangle {
+                    height: 58px;
+                    border-radius: 12px;
+                    background: #f9fafb;
+                    border-width: 1px;
+                    border-color: #e5e7eb;
+                    HorizontalBox {
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            Text {
+                                text: entry.title;
+                                font-size: 12px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: entry.detail;
+                                font-size: 10px;
+                                color: #6b7280;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button {
+                            text: "Hapus";
+                            width: 60px;
+                            clicked => { root.remove-history(entry.idx); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------ tab pengaturan
+        if root.tab == 2 : ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                padding-right: 4px;
+
+                SectionTitle { text: "PENYIMPANAN"; }
+                Rectangle {
+                    border-radius: 12px;
+                    background: #f9fafb;
+                    border-width: 1px;
+                    border-color: #e5e7eb;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text {
+                            text: root.storage-path;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            color: #374151;
+                        }
+                        Text {
+                            text: root.storage-summary;
+                            font-size: 11px;
+                            color: #6b7280;
+                        }
+                    }
+                }
+
+                SectionTitle { text: "MESIN"; }
+                Rectangle {
+                    border-radius: 12px;
+                    background: #f9fafb;
+                    border-width: 1px;
+                    border-color: #e5e7eb;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text {
+                            text: "Pengunduh: pure Rust (rusty_ytdl) — tanpa Python, tanpa yt-dlp.";
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            color: #374151;
+                        }
+                        Text {
+                            text: "Video + Audio memakai format progresif dari YouTube (satu berkas, tanpa penggabungan). Kualitas di atasnya tersedia sebagai \"Video saja\" atau \"Audio saja\".";
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            color: #6b7280;
+                        }
+                    }
+                }
+
+                SectionTitle { text: "CATATAN"; }
+                Text {
+                    text: "Gunakan hanya untuk konten yang Anda berhak unduh. Proyek ini tidak berafiliasi dengan YouTube.";
+                    font-size: 11px;
+                    color: #9ca3af;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
