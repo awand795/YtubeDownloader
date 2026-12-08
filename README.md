@@ -44,6 +44,10 @@ cd /d/my-project/YtubeDownloader-rust
 keytool -genkeypair -v -keystore release.keystore -alias ytube -keyalg RSA \
   -keysize 2048 -validity 10000 -storepass ytube123 -keypass ytube123 \
   -dname "CN=YtubeDownloader, OU=Dev, O=YtubeDownloader, L=Jakarta, ST=DKI, C=ID"
+# sekali saja: salin libc++_shared.so dari NDK (agar simbol C++ tersedia di perangkat lama)
+mkdir -p native-libs/arm64-v8a
+cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/"*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so \
+  native-libs/arm64-v8a/
 # build (hanya library/cdylib yang dikemas untuk Android)
 cargo apk build --lib --target aarch64-linux-android --release
 ```

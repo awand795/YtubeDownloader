@@ -4,3 +4,4 @@
 *.idsig
 *.keystore
 *.jks
+native-libs/

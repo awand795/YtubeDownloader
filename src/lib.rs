@@ -14,6 +14,26 @@ pub fn run() -> Result<(), slint::PlatformError> {
     app::run()
 }
 
+/// Sediakan simbol `std::__ndk1::__hash_memory` yang direferensikan oleh
+/// `libskia.a` (skia-bindings) tetapi tidak diekspor oleh libc++_shared NDK 28.
+/// Fungsi hash ini hanya perlu konsisten di dalam proses; nilai eksak tidak
+/// mempengaruhi kebenaran, hanya performa hash map internal skia.
+#[cfg(target_os = "android")]
+#[export_name = "_ZNSt6__ndk113__hash_memoryEPKvm"]
+pub extern "C" fn __hash_memory_compat(ptr: *const u8, size: usize) -> usize {
+    // FNV-1a 64-bit.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    if !ptr.is_null() {
+        for i in 0..size {
+            // SAFETY: caller menjamin ptr valid sepanjang `size` byte.
+            let byte = unsafe { *ptr.add(i) };
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    hash as usize
+}
+
 /// Titik masuk Android (`android-activity`). Dipanggil oleh `NativeActivity`.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
