@@ -149,6 +149,9 @@ class MainActivity : FlutterActivity() {
                     waitForUpdate()
                     val request = YoutubeDLRequest(url).apply {
                         addOption("--dump-single-json")
+                        addOption("--skip-download")
+                        addOption("--no-thumbnails")
+                        addOption("--ignore-config")
                         addOption("--flat-playlist")
                         addOption("--yes-playlist")
                         addOption("--playlist-end", limit.toString())
@@ -176,6 +179,9 @@ class MainActivity : FlutterActivity() {
                     waitForUpdate()
                     val request = YoutubeDLRequest(url).apply {
                         addOption("--dump-single-json")
+                        addOption("--skip-download")
+                        addOption("--no-thumbnails")
+                        addOption("--ignore-config")
                         addOption(if (playlist) "--yes-playlist" else "--no-playlist")
                         addOption("--no-warnings")
                         addOption("--no-check-formats")
@@ -186,7 +192,7 @@ class MainActivity : FlutterActivity() {
                             addOption("--cookies", cookiesFile.absolutePath)
                         }
                     }
-                    executeWithTimeout(request, "analyze-${System.nanoTime()}", 60_000).out.trim()
+                    executeWithTimeout(request, "analyze-${System.nanoTime()}", 90_000).out.trim()
                 }
             }
 
@@ -199,6 +205,9 @@ class MainActivity : FlutterActivity() {
                     waitForUpdate()
                     val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
                         addOption("--dump-single-json")
+                        addOption("--skip-download")
+                        addOption("--no-thumbnails")
+                        addOption("--ignore-config")
                         addOption("--flat-playlist")
                         addOption("--no-warnings")
                         addOption("--no-colors")
@@ -467,7 +476,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun waitForUpdate() {
-        val deadline = System.currentTimeMillis() + 5_000
+        // Give a background engine update more time to finish before running
+        // an analysis, so a search tap right after app start does not race
+        // with the yt-dlp download and time out.
+        val deadline = System.currentTimeMillis() + 3_000
         while (updating && System.currentTimeMillis() < deadline) {
             Thread.sleep(200)
         }
@@ -561,7 +573,16 @@ class MainActivity : FlutterActivity() {
         // Mark ready immediately so analysis/downloads are not blocked by the
         // optional network update of yt-dlp. The update runs in the background.
         initialized = true
-        scheduleEngineUpdate()
+        // Delay the optional background update so the first analysis (which the
+        // user triggers right after opening the app) is not slowed down by a
+        // concurrent yt-dlp download.
+        worker.execute {
+            try {
+                Thread.sleep(30_000)
+            } catch (_: InterruptedException) {
+            }
+            if (!updating) scheduleEngineUpdate()
+        }
     }
 
     private fun scheduleEngineUpdate() {

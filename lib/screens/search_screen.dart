@@ -65,6 +65,7 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() {
       _hits = null;
       _error = null;
+      _openingId = null;
       _startedAt = DateTime.now();
     });
     _ticker?.cancel();
@@ -124,12 +125,39 @@ class _SearchScreenState extends State<SearchScreen> {
   Future<void> _open(SearchHit hit) async {
     setState(() => _openingId = hit.id);
     try {
-      final json = await YtEngine.instance.analyze(hit.url);
+      Map<String, dynamic> json;
+      try {
+        json = await YtEngine.instance.analyze(hit.url, playlist: false);
+      } on EngineException catch (error) {
+        final lower = error.message.toLowerCase();
+        final retriable = !lower.contains('tepat waktu') &&
+            (lower.contains('page needs to be reloaded') ||
+                lower.contains('unable to extract') ||
+                lower.contains('unable to download webpage') ||
+                lower.contains('403') ||
+                lower.contains('forbidden'));
+        if (!retriable || error.code == 'TIMEOUT') rethrow;
+        if (mounted) _toast('Memperbarui mesin yt-dlp…');
+        try {
+          await YtEngine.instance.update();
+        } on EngineException catch (updateError) {
+          throw EngineException(
+            'Mesin yt-dlp gagal diperbarui. Periksa koneksi internet (sebaiknya Wi-Fi), '
+            'lalu buka menu Pengaturan → Perbarui mesin sekarang.\n'
+            '${updateError.message}',
+            code: error.code,
+          );
+        }
+        json = await YtEngine.instance.analyze(hit.url, playlist: false);
+      }
       final info = VideoInfo.fromJson(json);
       if (info.formats.isEmpty) {
         throw EngineException('Video ini tidak punya format yang bisa diunduh.');
       }
       if (!mounted) return;
+      // Clear the spinner before opening the quality picker so the search row
+      // does not stay busy while ResultScreen is on top.
+      setState(() => _openingId = null);
       await Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => ResultScreen(info: info)),
       );
@@ -365,11 +393,21 @@ class _ResultRow extends StatelessWidget {
               const SizedBox(width: 8),
               busy
                   ? Padding(
-                      padding: const EdgeInsets.only(top: 20),
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Membaca…',
+                            style: TextStyle(fontSize: 9, color: c.faint),
+                          ),
+                        ],
                       ),
                     )
                   : Padding(
