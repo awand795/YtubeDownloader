@@ -36,11 +36,85 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- "Bagikan" a YouTube link straight into TubeGrab. -->
+            <!-- "Bagikan" from YouTube, Instagram, Facebook, TikTok, TeraBox or any
+                 app that shares a link as text straight into YtubeDownloader. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/*"/>
+            </intent-filter>
+            <!-- Optional: open links from supported services directly with the app. -->
+            <intent-filter android:label="Buka dengan YtubeDownloader">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="http"/>
+                <data android:scheme="https"/>
+                <data android:host="youtube.com"/>
+                <data android:host="www.youtube.com"/>
+                <data android:host="m.youtube.com"/>
+                <data android:host="youtu.be"/>
+                <data android:host="instagram.com"/>
+                <data android:host="www.instagram.com"/>
+                <data android:host="facebook.com"/>
+                <data android:host="www.facebook.com"/>
+                <data android:host="m.facebook.com"/>
+                <data android:host="fb.watch"/>
+                <data android:host="tiktok.com"/>
+                <data android:host="www.tiktok.com"/>
+                <data android:host="vt.tiktok.com"/>
+                <data android:host="vm.tiktok.com"/>
+                <data android:host="terabox.com"/>
+                <data android:host="www.terabox.com"/>
+                <data android:host="1024terabox.com"/>
+                <data android:host="www.1024terabox.com"/>
+                <data android:host="x.com"/>
+                <data android:host="www.x.com"/>
+                <data android:host="twitter.com"/>
+                <data android:host="www.twitter.com"/>
+                <data android:host="mobile.twitter.com"/>
+                <data android:host="t.co"/>
+                <data android:host="pinterest.com"/>
+                <data android:host="www.pinterest.com"/>
+                <data android:host="id.pinterest.com"/>
+                <data android:host="pin.it"/>
+                <data android:host="reddit.com"/>
+                <data android:host="www.reddit.com"/>
+                <data android:host="m.reddit.com"/>
+                <data android:host="redd.it"/>
+                <data android:host="v.redd.it"/>
+                <data android:host="linkedin.com"/>
+                <data android:host="www.linkedin.com"/>
+                <data android:host="lnkd.in"/>
+                <data android:host="snapchat.com"/>
+                <data android:host="www.snapchat.com"/>
+                <data android:host="t.snapchat.com"/>
+                <data android:host="vimeo.com"/>
+                <data android:host="www.vimeo.com"/>
+                <data android:host="player.vimeo.com"/>
+                <data android:host="dailymotion.com"/>
+                <data android:host="www.dailymotion.com"/>
+                <data android:host="dai.ly"/>
+                <data android:host="twitch.tv"/>
+                <data android:host="www.twitch.tv"/>
+                <data android:host="m.twitch.tv"/>
+                <data android:host="clips.twitch.tv"/>
+                <data android:host="soundcloud.com"/>
+                <data android:host="m.soundcloud.com"/>
+                <data android:host="on.soundcloud.com"/>
+                <data android:host="likee.video"/>
+                <data android:host="www.likee.video"/>
+                <data android:host="l.likee.video"/>
+                <data android:host="bilibili.com"/>
+                <data android:host="www.bilibili.com"/>
+                <data android:host="m.bilibili.com"/>
+                <data android:host="b23.tv"/>
+                <data android:host="bilibili.tv"/>
+                <data android:host="weibo.com"/>
+                <data android:host="www.weibo.com"/>
+                <data android:host="weibo.cn"/>
+                <data android:host="m.weibo.cn"/>
             </intent-filter>
         </activity>
 

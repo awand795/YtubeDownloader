@@ -28,7 +28,7 @@ void main() {
     await tester.tap(find.text('Cari video'));
     await tester.pump();
 
-    expect(find.text('Tulis judul video atau tempel tautan YouTube.'), findsOneWidget);
+    expect(find.text('Tulis judul video atau tempel tautan.'), findsOneWidget);
   });
 
   testWidgets('a keyword keeps the button in search mode', (tester) async {

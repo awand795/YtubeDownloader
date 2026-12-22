@@ -154,6 +154,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         kind: DownloadKind.videoOnly,
         count: countOf(DownloadKind.videoOnly),
       ),
+      (label: 'Berkas', kind: DownloadKind.file, count: countOf(DownloadKind.file)),
     ];
 
     return SingleChildScrollView(
@@ -180,6 +181,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       DownloadKind.videoAudio => 'video dengan suara',
       DownloadKind.videoOnly => 'video tanpa suara',
       DownloadKind.audioOnly => 'audio',
+      DownloadKind.file => 'berkas',
       null => 'unduhan',
     };
     return Container(
@@ -187,7 +189,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 22),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: c.stroke),
       ),
       child: Column(

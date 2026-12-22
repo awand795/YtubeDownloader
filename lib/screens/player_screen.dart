@@ -14,11 +14,26 @@ class PlayerScreen extends StatefulWidget {
     required this.title,
     required this.locator,
     required this.mime,
+    this.networkUrl,
+    this.httpHeaders = const {},
   });
+
+  /// Plays a remote stream (for example a TeraBox preview playlist) instead of
+  /// a finished local file.
+  const PlayerScreen.network({
+    super.key,
+    required this.title,
+    required String url,
+    this.httpHeaders = const {},
+  })  : locator = url,
+        mime = 'video/mp4',
+        networkUrl = url;
 
   final String title;
   final String locator;
   final String mime;
+  final String? networkUrl;
+  final Map<String, String> httpHeaders;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -36,9 +51,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open() async {
     try {
-      final controller = widget.locator.startsWith('content://')
-          ? VideoPlayerController.contentUri(Uri.parse(widget.locator))
-          : VideoPlayerController.file(File(widget.locator));
+      final networkUrl = widget.networkUrl;
+      final controller = networkUrl != null
+          ? VideoPlayerController.networkUrl(
+              Uri.parse(networkUrl),
+              httpHeaders: widget.httpHeaders,
+            )
+          : widget.locator.startsWith('content://')
+              ? VideoPlayerController.contentUri(Uri.parse(widget.locator))
+              : VideoPlayerController.file(File(widget.locator));
       await controller.initialize();
       await controller.play();
       controller.addListener(_onTick);

@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../models/download_options.dart';
 import '../models/video_info.dart';
 import '../services/download_manager.dart';
+import '../widgets/caption_card.dart';
 
 class ResultScreen extends StatefulWidget {
   const ResultScreen({super.key, required this.info});
@@ -30,11 +31,11 @@ class _ResultScreenState extends State<ResultScreen> {
   void initState() {
     super.initState();
     _options = {
-      for (final kind in DownloadKind.values) kind: buildDownloadOptions(widget.info, kind),
+      for (final kind in mediaDownloadKinds) kind: buildDownloadOptions(widget.info, kind),
     };
     _selected = defaultOption(_options[_kind]!, _kind);
     if (_selected == null) {
-      for (final kind in DownloadKind.values) {
+      for (final kind in mediaDownloadKinds) {
         if (_options[kind]!.isNotEmpty) {
           _kind = kind;
           _selected = defaultOption(_options[kind]!, kind);
@@ -52,22 +53,20 @@ class _ResultScreenState extends State<ResultScreen> {
     });
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   void _startDownload() {
     final option = _selected;
     if (option == null) return;
     final manager = DownloadManager.instance;
-    if (manager.isBusy) {
-      _toast('Masih ada unduhan yang berjalan');
-      return;
-    }
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final queued = manager.hasWork;
     unawaited(manager.start(info: widget.info, option: option));
-    Navigator.of(context).pop();
+    navigator.pop();
+    if (queued) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(const SnackBar(content: Text('Masuk antrean unduhan')));
+    }
   }
 
   @override
@@ -108,7 +107,14 @@ class _ResultScreenState extends State<ResultScreen> {
               children: [
                 Text(
                   widget.info.title,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.32, letterSpacing: -0.3, color: c.text),
+                  style: TextStyle(
+                    fontFamily: AppFonts.display,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    height: 1.35,
+                    letterSpacing: -0.3,
+                    color: c.text,
+                  ),
                 ),
                 SizedBox(height: 12),
                 Wrap(
@@ -124,7 +130,15 @@ class _ResultScreenState extends State<ResultScreen> {
                       _MetaPill(icon: Icons.calendar_today_rounded, label: formatUploadDate(widget.info.uploadedAt)),
                   ],
                 ),
-                SizedBox(height: 22),
+                if (widget.info.description.trim().isNotEmpty) ...[
+                  SizedBox(height: 16),
+                  CaptionCard(
+                    title: widget.info.title,
+                    description: widget.info.description,
+                  ),
+                  SizedBox(height: 18),
+                ] else
+                  const SizedBox(height: 22),
                 _buildModeSelector(),
                 SizedBox(height: 8),
                 Text(
@@ -152,7 +166,7 @@ class _ResultScreenState extends State<ResultScreen> {
                     Expanded(
                       child: Text(
                         _kind == DownloadKind.videoAudio
-                            ? 'Video dan audio diunduh terpisah lalu digabung otomatis menjadi satu berkas.'
+                            ? 'Video dan audio digabung otomatis menjadi satu berkas MP4.'
                             : _kind == DownloadKind.videoOnly
                                 ? 'Berkas berisi gambar saja; tidak ada suara di dalamnya.'
                                 : 'Audio diekstrak dengan FFmpeg sesuai format yang dipilih.',
@@ -236,7 +250,7 @@ class _ResultScreenState extends State<ResultScreen> {
       ),
       child: Row(
         children: [
-          for (final kind in DownloadKind.values)
+          for (final kind in mediaDownloadKinds)
             Expanded(
               child: _ModeTab(
                 kind: kind,
@@ -258,6 +272,8 @@ class _ResultScreenState extends State<ResultScreen> {
         return 'Untuk diedit ulang atau dikompres sendiri.';
       case DownloadKind.audioOnly:
         return 'M4A kualitas asli atau MP3 dengan bitrate pilihan.';
+      case DownloadKind.file:
+        return 'Berkas apa adanya dari TeraBox.';
     }
   }
 
@@ -360,6 +376,7 @@ class _ModeTab extends StatelessWidget {
         DownloadKind.videoAudio => Icons.movie_rounded,
         DownloadKind.videoOnly => Icons.videocam_rounded,
         DownloadKind.audioOnly => Icons.music_note_rounded,
+        DownloadKind.file => Icons.insert_drive_file_rounded,
       };
 
   @override
@@ -384,7 +401,7 @@ class _ModeTab extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(_icon, size: 14, color: selected ? Colors.white : c.muted),
+                  Icon(_icon, size: 14, color: selected ? c.onAccent : c.muted),
                   SizedBox(width: 5),
                   Flexible(
                     child: Text(
@@ -394,7 +411,7 @@ class _ModeTab extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : c.muted,
+                        color: selected ? c.onAccent : c.muted,
                       ),
                     ),
                   ),
@@ -408,7 +425,7 @@ class _ModeTab extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 8.5,
                   letterSpacing: 0.2,
-                  color: selected ? Colors.white.withValues(alpha: 0.72) : c.faint,
+                  color: selected ? c.onAccent.withValues(alpha: 0.72) : c.faint,
                 ),
               ),
             ],
@@ -516,7 +533,7 @@ class _RadioDot extends StatelessWidget {
         ),
         color: selected ? c.accent : Colors.transparent,
       ),
-      child: selected ? Icon(Icons.check_rounded, size: 12, color: Colors.white) : null,
+      child: selected ? Icon(Icons.check_rounded, size: 12, color: c.onAccent) : null,
     );
   }
 }

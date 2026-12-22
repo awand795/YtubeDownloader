@@ -1,29 +1,40 @@
-# YtubeDownloader — YouTube Downloader (Flutter, Android)
+# YtubeDownloader — Unduh dari YouTube, Instagram, Facebook, TikTok & banyak layanan lain
 
-Aplikasi Android untuk mengunduh video YouTube dengan pilihan format:
+Aplikasi Android (Flutter) untuk mengunduh video dan audio dari **tautan** YouTube, Instagram (Reels/Story/carousel video), Facebook (video/Reels), TikTok, X, Pinterest (video), Reddit, LinkedIn, Snapchat, Vimeo, Dailymotion, Twitch, SoundCloud, Likee, Bilibili, Weibo, dan file berbagi **TeraBox**. Pencarian berdasarkan judul tetap khusus **YouTube**.
 
-- **Video + Audio** — video HD/4K, audio otomatis digabung dengan FFmpeg menjadi satu berkas (MP4/MKV).
-- **Video saja** — berkas gambar tanpa trek suara, untuk diedit ulang.
-- **Audio saja** — M4A kualitas asli atau MP3 128/192/320 kbps.
+## Fitur
 
-Unduhan disimpan ke folder **Download/YtubeDownloader**, lengkap dengan riwayat, progres, ETA, dan tombol buka/bagikan/hapus.
+- **Satu kolom di Beranda** — tempel tautan dari layanan yang didukung untuk membuka pemilih kualitas; tulis judul untuk mencari di YouTube (`ytsearch` di dalam perangkat).
+- **Video + Audio / Video saja / Audio saja** — kualitas dikelompokkan per resolusi. Untuk layanan yang hanya menyediakan berkas gabungan (TikTok, Instagram, Facebook), berkas gabungan itu yang ditawarkan. Format tanpa metadata resolusi (LinkedIn, sebagian Pinterest/Facebook) tampil sebagai satu pilihan **Terbaik**. Audio: M4A asli atau MP3 320/192/128 kbps.
+- **Platform tambahan lewat yt-dlp** — X/Twitter (video & GIF), Pinterest (video), Reddit, LinkedIn, Snapchat Spotlight, Vimeo, Dailymotion, Twitch (klip/VOD), SoundCloud (track/playlist), Likee, Bilibili, Weibo, plus YouTube, Instagram, Facebook, TikTok, TeraBox. Untuk SoundCloud/thread playlist, hasil playlist dibuka sebagai daftar item yang bisa dipilih.
+- **Carousel & Story Instagram** — carousel yang berisi video dan Story/Highlight (dengan cookies) dibuka sebagai daftar slide; pilih slide lalu unduh sekaligus (mode Video atau Audio). **Caption/deskripsi** postingan (Instagram, TikTok, X, dll.) tampil di layar hasil/daftar item dengan tombol **Salin** dan **Simpan .txt** ke `Download/YtubeDownloader`.
+- **TikTok** — salinan ber-watermark disaring; yang ditawarkan adalah format tanpa watermark dengan resolusi tertinggi. Postingan slideshow yang hanya punya trek audio tetap bisa diunduh lewat tab **Audio saja**.
+- **TeraBox** — tautan berbagi `/s/...` dibaca langsung di perangkat:
+  - daftar file dan folder (folder ditelusuri otomatis),
+  - pilih beberapa file lalu unduh sekaligus ("Pilih semua" tersedia),
+  - pratinjau video di pemutar internal (HLS 30 detik tanpa login; penuh bila cookie TeraBox aktif),
+  - unduh file asli dengan nama dan ekstensi asli.
+- **Perbaikan pencarian berputar terus** — setiap panggilan `search` / `analyze` / `playlist` punya batas waktu keras di Kotlin (proses yt-dlp dimatikan bila lewat batas) dan batas waktu di Dart. Pencarian yang gagal karena mesin yt-dlp kedaluwarsa otomatis memperbarui mesin sekali lalu mengulang.
+- **Unduhan berjalan di foreground service** — lanjut saat aplikasi ditinggalkan/layar mati. Antrean berurutan, jeda/lanjut memakai `.part`, tombol notifikasi, retry otomatis untuk gangguan jaringan.
+- **Lanjut kapan saja seperti IDM** — task yang dijeda, gagal, atau belum selesai disimpan ke perangkat. Setelah aplikasi ditutup atau HP restart beberapa hari, task muncul lagi di Antrean dengan status "Dijeda" dan tombol **Lanjut / Coba lagi**. File `.part` tetap di folder kerja aplikasi. Saat dilanjut dan tautan sudah kedaluwarsa (403/404/410/expired), aplikasi otomatis memperbarui tautan lalu melanjutkan dari byte terakhir:
+  - **TeraBox**: tautan berbagi dibaca ulang → file dicocokkan lewat `fsId`/nama → dapat `dlink` + header baru → lanjut. Bila cookies `ndus` belum ada/kedaluwarsa, task tetap tersimpan dan memberi pesan; atur cookies lalu tekan **Coba lagi**.
+  - **YouTube/Instagram/Facebook/TikTok**: halaman dianalisis ulang → opsi kualitas yang sama dipilih ulang dengan selector segar → lanjut dengan template nama file yang sama. Bila mesin yt-dlp kedaluwarsa, mesin diperbarui otomatis sekali.
+- **Riwayat & penyimpanan** — filter Semua / Video / Video saja / Audio / Berkas, total ukuran, hapus massal, pemutar internal, bagikan/buka file.
+- **Bagikan ke YtubeDownloader** — dari share sheet YouTube, Instagram, Facebook, TikTok, TeraBox, atau aplikasi apa pun yang membagikan tautan sebagai teks: tautan diambil dari caption (termasuk bila ada beberapa tautan/tanda baca), otomatis masuk ke kolom Beranda, lalu langsung dianalisa/dibuka (TeraBox, playlist, atau pemilih kualitas). Tab Beranda juga otomatis dibuka bila share masuk saat aplikasi sedang di tab lain. Tautan di clipboard tetap terdeteksi otomatis saat kolom kosong. Tautan dari layanan yang didukung juga bisa dibuka lewat "Buka dengan" (ACTION_VIEW).
+- **Playlist YouTube** — pilih beberapa video sekaligus.
+- **Daftar item untuk postingan multi-media** — carousel/story Instagram, set SoundCloud, dan playlist yt-dlp lain: pilih item, mode Video/Audio, lalu masukkan semuanya ke antrean. Saat tautan kedaluwarsa, tiap slide diperbarui dengan indeks playlist yang sama sehingga `.part` tetap tersambung.
+- **Tampilan baru** — palet arang + koral/mint/amber (terang & gelap), tipografi Sora + Plus Jakarta Sans + JetBrains Mono, kartu datar bergaris tipis tanpa gradien/glass.
+- **Pengaturan** — tema, hemat data (Wi-Fi saja), subtitle & thumbnail, perbarui mesin yt-dlp, cookies layanan (`cookies.txt` Netscape untuk YouTube, Instagram Story/Highlight & postingan privat, Facebook privat/umur terbatas, TikTok, Reddit), **cookies TeraBox (`ndus`)**, laporan crash lokal.
+- **Hanya lewat Wi-Fi** dan retry otomatis untuk gangguan jaringan sesaat.
 
-Unduhan berjalan di **foreground service** sehingga tetap lanjut saat aplikasi ditinggalkan atau layar dimatikan. Service berhenti sendiri begitu tidak ada unduhan aktif, jadi aplikasi tidak memakai baterai saat menganggur.
+## TeraBox: pratinjau vs unduhan penuh
 
-Fitur pendukung:
+TeraBox hanya memberikan tautan unduh file asli (`dlink`) ke sesi yang membawa cookie akun gratis (`ndus`).
 
-- **Cari berdasarkan judul** — satu kolom untuk kata kunci maupun tautan; pencarian memakai `ytsearch` di dalam perangkat.
-- **Tema terang, gelap, atau ikut sistem** — pilihan disimpan di preferensi.
-- **Tiga tab**: Beranda (cari/analisa), Unduhan, dan Pengaturan.
-- **Riwayat terpisah per jenis** — filter Semua / Video / Video saja / Audio beserta jumlah dan total ukurannya.
-- **Antrean** — banyak unduhan sekaligus (dijalankan berurutan), bisa **jeda** dan **lanjut** tanpa mengulang dari awal karena memakai berkas `.part`.
-- **Tombol notifikasi** — jeda atau batal langsung dari notifikasi.
-- **Bagikan ke YtubeDownloader** — tautan YouTube dari aplikasi lain otomatis masuk ke kolom pencarian; tautan di clipboard juga terdeteksi.
-- **Playlist** — pilih beberapa video dalam playlist lalu unduh sekaligus (HD atau audio).
-- **Subtitle & thumbnail** — opsional, disimpan bersama video sebagai `.srt` dan `.jpg`.
-- **Pemutar internal** dan **kelola penyimpanan** (total ukuran, hapus massal).
-- **Hanya lewat Wi-Fi** dan **retry otomatis** untuk gangguan jaringan sesaat.
-- **Laporan crash lokal** yang bisa dibagikan dari Pengaturan.
+- **Tanpa cookies** — daftar file, ukuran, thumbnail, dan pratinjau video 30 detik (stream HLS bertanda tangan) berjalan normal.
+- **Dengan cookies** — buka **Pengaturan → Cookies TeraBox**, tempel nilai cookie `ndus` (boleh `ndus=...` atau nilainya saja) dari terabox.com di browser. Setelah itu file bisa diunduh penuh dan dipratinjau penuh.
+
+Cookie disimpan di `SharedPreferences` perangkat dan tidak pernah dikirim ke server selain TeraBox.
 
 ## Cara kerja
 
@@ -31,17 +42,21 @@ Aplikasi menjalankan **yt-dlp** asli di dalam perangkat (bukan API server pihak 
 
 | Lapisan | Peran |
 | --- | --- |
-| `android/app/src/main/kotlin/.../MainActivity.kt` | Bridge `MethodChannel`: inisialisasi yt-dlp + FFmpeg, `analyze` (`--dump-single-json`), `search` (`ytsearch`), `playlist` (`--flat-playlist`), penerima tautan `ACTION_SEND`, tipe jaringan, simpan berkas pendamping (subtitle/thumbnail), delegasi unduhan ke service, progres via `EventChannel`, simpan ke MediaStore, buka/bagikan/hapus. |
-| `android/app/src/main/kotlin/.../DownloadService.kt` | Foreground service untuk unduhan latar belakang/layar mati. Notifikasi punya aksi Jeda & Batal, dan service menghentikan dirinya sendiri saat tidak ada unduhan sehingga tidak ada proses menganggur. |
-| `android/app/src/main/kotlin/.../YtDlpUpdater.kt` | Memasang yt-dlp bawaan APK (2026.11.23) saat start dan memperbaruinya dari GitHub dengan timeout panjang bila jaringan memungkinkan. |
-| `lib/models/video_info.dart` | Parsing JSON yt-dlp (format, codec, resolusi, ukuran). |
-| `lib/models/download_options.dart` | Menyusun pilihan kualitas: mengelompokkan per resolusi, memilih H.264/MP4 bila tersedia, menyusun selector `video+audio`, dan opsi MP3/M4A. |
-| `lib/services/download_manager.dart` | Antrean berurutan, jeda/lanjut, retry otomatis, penundaan "hanya Wi-Fi", progres dua fase (video lalu audio), publikasi ke folder Download, riwayat persisten. |
-| `lib/core/crash_log.dart` | Menulis error tak tertangkap ke berkas lokal yang bisa dibagikan dari Pengaturan. |
-| `lib/core/theme.dart` | Palet `AppPalette` (terang & gelap) sebagai `ThemeExtension`; semua widget membaca warna dari tema aktif. |
-| `lib/screens/` | Shell tab Beranda / Unduhan / Pengaturan, layar hasil pencarian judul, dan layar pemilih mode + kualitas. |
+| `android/app/src/main/kotlin/.../MainActivity.kt` | Bridge `MethodChannel`: inisialisasi yt-dlp + FFmpeg, `analyze`, `search`, `playlist` (dengan `executeWithTimeout`), tautan `ACTION_SEND`, jaringan, simpan berkas pendamping, delegasi unduhan ke service, progres via `EventChannel`, MediaStore, buka/bagikan/hapus, status/simpan/hapus cookie TeraBox. |
+| `android/app/src/main/kotlin/.../TeraboxResolver.kt` | Pembaca tautan TeraBox: ambil `__INITIAL_STATE__`, panggil `share/list` (rekursif untuk folder), buat URL pratinjau HLS bertanda tangan HMAC-SHA1, ambil `dlink` bila cookie `ndus` ada. |
+| `android/app/src/main/kotlin/.../DownloadService.kt` | Foreground service unduhan; tidak menambahkan `cookies.txt` YouTube bila job membawa header `Cookie` sendiri (TeraBox). |
+| `android/app/src/main/kotlin/.../YtDlpUpdater.kt` | Memasang yt-dlp bawaan APK (2026.11.23) dan memperbaruinya dari GitHub. |
+| `lib/core/link_parser.dart` | Deteksi layanan dari tautan/teks: YouTube, Instagram, Facebook, TikTok, X, Pinterest (termasuk domain negara & pin.it), Reddit, LinkedIn, Snapchat, Vimeo, Dailymotion, Twitch, SoundCloud, Likee, Bilibili, Weibo, TeraBox (termasuk host mirror TeraBox). |
+| `lib/models/post_media.dart` | Model postingan multi-item (carousel/story/playlist): indeks slide, slide foto yang dilewati, template nama file per slide. |
+| `lib/core/theme.dart` | Palet `AppPalette` terang & gelap sebagai `ThemeExtension` + tema tipografi Sora / Plus Jakarta Sans / JetBrains Mono. |
+| `lib/models/video_info.dart` | Parsing JSON yt-dlp: format, codec, resolusi, platform. |
+| `lib/models/download_options.dart` | Pilihan kualitas: stream terpisah video+audio, berkas gabungan (progresif), dan audio M4A/MP3. |
+| `lib/services/engine.dart` | Pembungkus MethodChannel dengan timeout; metode TeraBox. |
+| `lib/services/terabox_service.dart` | Model `TeraboxShare` / `TeraboxFile`. |
+| `lib/services/download_manager.dart` | Antrean, jeda/lanjut, retry, "hanya Wi-Fi", progres dua fase, publikasi ke Download, riwayat persisten; antrean pending persisten + refresh tautan otomatis saat lanjut; template nama file kustom. |
+| `lib/screens/` | Beranda, Cari, Hasil/kualitas, Daftar item postingan (`post_screen.dart`), **TeraBox**, Playlist, Pemutar (file & stream jaringan), Unduhan, Penyimpanan, Pengaturan. |
 
-APK membawa yt-dlp 2026.11.23 sendiri, jadi analisa dan unduhan tetap berjalan tanpa perlu mengunduh mesin saat pertama dipakai. Pembaruan online (maksimal sekali per 12 jam) bersifat opsional dan memakai timeout panjang + retry. Ekstraksi memakai klien bawaan yt-dlp (tanpa memaksa `player_client=tv`, yang kini selalu dijawab "The page needs to be reloaded").
+APK membawa yt-dlp 2026.11.23 sendiri. Pembaruan online (maksimal sekali per 12 jam) bersifat opsional, dan pencarian/analisa yang gagal karena mesin kedaluwarsa otomatis mencoba memperbarui sekali.
 
 ## Menjalankan
 
@@ -58,39 +73,36 @@ Persyaratan: Flutter 3.47+, Android SDK 36, `minSdk 24`.
 flutter build apk --release --split-per-abi
 ```
 
-Hasil di `build/app/outputs/flutter-apk/`:
-
-- `app-arm64-v8a-release.apk` — untuk hampir semua HP modern (disarankan)
-- `app-armeabi-v7a-release.apk` — perangkat 32-bit lama
-- `app-x86_64-release.apk` — emulator
-
-APK berukuran besar (±52–66 MB) karena membawa Python + yt-dlp + FFmpeg di dalamnya.
+Hasil di `build/app/outputs/flutter-apk/`: `app-arm64-v8a-release.apk` (disarankan), `app-armeabi-v7a-release.apk`, `app-x86_64-release.apk` (emulator).
 
 Catatan build:
 
-- Release ditandatangani dengan keystore rilis bila `android/key.properties` ada (isinya `storeFile`, `storePassword`, `keyAlias`, `keyPassword`; keystore `android/app/tubegrab-release.jks`). Keduanya **di-gitignore** — jangan pernah commit. Tanpa berkas itu build kembali memakai debug key.
-- Minifikasi R8 dimatikan (`isMinifyEnabled = false`) karena `youtubedl-android` memuat kelas via reflection; obfuscation membuat mesin gagal start.
-- `kotlin.incremental=false` di `android/gradle.properties` untuk menghindari bug cache Kotlin ketika cache pub dan proyek berada di drive berbeda.
+- Release ditandatangani dengan keystore rilis bila `android/key.properties` ada (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Keduanya **di-gitignore** — jangan commit.
+- Minifikasi R8 dimatikan (`isMinifyEnabled = false`) karena `youtubedl-android` memuat kelas via reflection.
+- `kotlin.incremental=false` di `android/gradle.properties` untuk menghindari bug cache Kotlin.
 
 ## Pengujian
 
 ```bash
-flutter test                                                    # unit + widget (tanpa perangkat)
-flutter test integration_test/download_flow_test.dart -d <dev>  # butuh jaringan + perangkat/emulator
+flutter analyze
+flutter test
 ```
-
-Integration test mengunduh audio, pasangan video+audio hasil merge, dan video tanpa audio dari video uji nyata, lalu memastikan berkas tersimpan.
 
 ## Batasan yang diketahui
 
-- YouTube kadang memunculkan verifikasi "Sign in to confirm you're not a bot" bila terlalu banyak unduhan datang dari IP yang sama. Pesan asli yt-dlp ditampilkan di kartu unduhan; pengguna dapat mengimpor berkas `cookies.txt` (format Netscape) lewat tab Pengaturan untuk melanjutkan.
-- Kualitas di atas 1080p (4K/8K) butuh perangkat yang sanggup memutar codec-nya (VP9/AV1) karena hasil merge memakai wadah MP4.
-- Satu unduhan berjalan pada satu waktu; unduhan berikutnya menunggu yang aktif selesai.
-- Pencarian judul mengandalkan halaman hasil YouTube, jadi bisa memakan 5–15 detik tergantung jaringan.
+- **Instagram/Facebook/TikTok** — hanya konten publik. Konten privat/umur terbatas butuh login; yt-dlp memakai `cookies.txt` yang diimpor di Pengaturan. Beberapa tautan Story/Reels bisa gagal bila layanan mengubah halaman; coba perbarui mesin yt-dlp lalu ulangi.
+- **Foto Instagram, slideshow foto TikTok, dan pin gambar Pinterest** — yt-dlp 2026.11.23 hanya mengekstrak video (dan audio TikTok), jadi slide foto dilewati dan pin gambar belum bisa diunduh. Carousel campuran tetap menampilkan slide videonya beserta jumlah slide foto yang dilewati.
+- **Threads & Kwai** — belum ada extractor di yt-dlp 2026.11.23 dan belum ditambahkan sebagai layanan yang didukung. Reddit dan Snapchat sering meminta login/cookies atau menolak IP pusat data; gunakan `cookies.txt` di Pengaturan bila gagal. Dailymotion membutuhkan dukungan impersonasi browser yang tidak selalu tersedia di mesin perangkat.
+- **Profil Instagram** — foto profil belum didukung karena tidak ada extractor yt-dlp untuk itu.
+- **TeraBox** — tanpa cookie `ndus`, pratinjau dibatasi ±30 detik dan unduhan file penuh ditolak (aplikasi menampilkan panduan mengatur cookies). Kualitas pratinjau mengikuti stream 480p dari TeraBox.
+- **YouTube** — kadang meminta verifikasi "Sign in to confirm you're not a bot"; impor `cookies.txt` di Pengaturan.
+- Kualitas di atas 1080p butuh perangkat yang sanggup memutar VP9/AV1.
+- Satu unduhan berjalan pada satu waktu; sisanya masuk antrean.
+- Pencarian judul bisa memakan 5–20 detik; bila lewat 25 detik proses dihentikan dan pengguna diberi tombol coba lagi/perbarui mesin (tidak berputar tanpa akhir).
 - Playlist diambil maksimal 25 video teratas per pemuatan.
-- Pemutar internal memakai ExoPlayer; subtitle `.srt` dibuka dengan aplikasi lain, belum ditampilkan di atas video.
-- "Jeda" pada dasarnya menghentikan proses yt-dlp dan menyimpan berkas `.part`; melanjutkan memakai sisa berkas itu.
+- Pemutar internal memakai ExoPlayer; subtitle `.srt` dibuka dengan aplikasi lain.
+- "Jeda" menghentikan proses yt-dlp dan menyimpan `.part`; melanjutkan memakai sisa berkas itu. Untuk unduhan gabungan (video+audio), bila layanan mengganti ID format stream di antara sesi, bagian stream yang sedang berjalan bisa dimulai ulang; bagian yang sudah selesai tidak diunduh ulang bila nama file sama. Menghapus data aplikasi (clear data/uninstall) ikut menghapus antrean dan `.part`, jadi lanjut-kapan-saja tidak berlaku setelah itu.
 
 ## Catatan hukum
 
-Gunakan hanya untuk konten yang Anda miliki haknya atau yang lisensinya mengizinkan unduhan. Mengunduh video YouTube pihak ketiga melanggar Ketentuan Layanan YouTube. Proyek ini tidak berafiliasi dengan YouTube.
+Gunakan hanya untuk konten yang Anda miliki haknya atau yang lisensinya mengizinkan unduhan. Proyek ini tidak berafiliasi dengan YouTube, Instagram, Facebook, TikTok, atau TeraBox.

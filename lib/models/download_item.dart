@@ -5,6 +5,7 @@ enum TaskStatus {
   queued,
   waitingWifi,
   preparing,
+  refreshing,
   downloading,
   processing,
   saving,
@@ -16,21 +17,80 @@ enum TaskStatus {
 
 /// One download request: where it comes from and which format to use.
 class DownloadJob {
-  const DownloadJob({
+  DownloadJob({
     required this.url,
     required this.title,
     required this.uploader,
     required this.thumbnail,
     required this.duration,
     required this.option,
+    this.outputTemplate,
+    this.refreshUrl,
+    this.teraboxFileId,
+    this.playlistIndex,
   });
 
-  final String url;
+  /// The URL handed to yt-dlp. For TeraBox this is the temporary file link
+  /// (`dlink`) and is replaced whenever the link is refreshed.
+  String url;
   final String title;
   final String uploader;
   final String thumbnail;
   final Duration? duration;
-  final DownloadOption option;
+
+  /// Chosen format. Replaced with an equivalent fresh option after a refresh.
+  DownloadOption option;
+
+  /// Fixed output filename template. Keeping it stable lets yt-dlp carry on
+  /// from the `.part` file that an earlier session left behind.
+  final String? outputTemplate;
+
+  /// Original page / share link that can be analysed again for a fresh URL.
+  final String? refreshUrl;
+
+  /// TeraBox file id, used to find the same file after re-reading the share.
+  final String? teraboxFileId;
+
+  /// 1-based slide index when this job downloads one entry of a multi-item
+  /// post (Instagram carousel/story, SoundCloud set, ...).
+  final int? playlistIndex;
+
+  bool get canRefresh => refreshUrl != null && refreshUrl!.isNotEmpty;
+
+  bool get isTerabox => teraboxFileId != null;
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'title': title,
+        'uploader': uploader,
+        'thumbnail': thumbnail,
+        'duration': duration?.inSeconds,
+        'option': option.toJson(),
+        'outputTemplate': outputTemplate,
+        'refreshUrl': refreshUrl,
+        'teraboxFileId': teraboxFileId,
+        'playlistIndex': playlistIndex,
+      };
+
+  factory DownloadJob.fromJson(Map<String, dynamic> json) {
+    final rawOption = json['option'];
+    return DownloadJob(
+      url: (json['url'] as String?) ?? '',
+      title: (json['title'] as String?) ?? 'Video',
+      uploader: (json['uploader'] as String?) ?? '',
+      thumbnail: (json['thumbnail'] as String?) ?? '',
+      duration: (json['duration'] as num?) == null
+          ? null
+          : Duration(seconds: (json['duration'] as num).toInt()),
+      option: DownloadOption.fromJson(
+        rawOption is Map ? rawOption.cast<String, dynamic>() : const {},
+      ),
+      outputTemplate: json['outputTemplate'] as String?,
+      refreshUrl: json['refreshUrl'] as String?,
+      teraboxFileId: json['teraboxFileId'] as String?,
+      playlistIndex: (json['playlistIndex'] as num?)?.toInt(),
+    );
+  }
 }
 
 /// A download that is running, queued, paused or just finished.
@@ -83,6 +143,55 @@ class DownloadTask {
 
   bool get isPaused => status == TaskStatus.paused;
 
+  /// Snapshot stored with the pending queue so a paused download survives an
+  /// app restart and can be resumed days later.
+  Map<String, dynamic> toPendingJson() => {
+        'id': id,
+        'title': title,
+        'uploader': uploader,
+        'thumbnail': thumbnail,
+        'label': label,
+        'kind': kind.name,
+        'merge': merge,
+        'mime': mime,
+        'duration': duration?.inSeconds,
+        'url': url,
+        'fraction': fraction,
+        'phase': phase,
+        'downloadedBytes': downloadedBytes,
+        'totalBytes': totalBytes,
+      };
+
+  /// Restores a task from disk. Restored tasks always wait as paused so the
+  /// user decides when to continue.
+  factory DownloadTask.fromPendingJson(Map<String, dynamic> json) {
+    DownloadKind kind = DownloadKind.videoAudio;
+    for (final value in DownloadKind.values) {
+      if (value.name == json['kind']) kind = value;
+    }
+    final task = DownloadTask(
+      id: (json['id'] as String?) ?? '',
+      title: (json['title'] as String?) ?? 'Video',
+      uploader: (json['uploader'] as String?) ?? '',
+      thumbnail: (json['thumbnail'] as String?) ?? '',
+      label: (json['label'] as String?) ?? '',
+      kind: kind,
+      merge: json['merge'] == true,
+      mime: (json['mime'] as String?) ?? '*/*',
+      duration: (json['duration'] as num?) == null
+          ? null
+          : Duration(seconds: (json['duration'] as num).toInt()),
+      url: (json['url'] as String?) ?? '',
+    );
+    task
+      ..status = TaskStatus.paused
+      ..fraction = ((json['fraction'] as num?) ?? 0).toDouble().clamp(0, 1)
+      ..phase = (json['phase'] as num?)?.toInt() ?? 1
+      ..downloadedBytes = (json['downloadedBytes'] as num?)?.toInt()
+      ..totalBytes = (json['totalBytes'] as num?)?.toInt();
+    return task;
+  }
+
   /// Two-stream downloads are counted as video (first half) + audio (second).
   double get overallProgress {
     if (status == TaskStatus.done) return 1;
@@ -107,16 +216,26 @@ class DownloadTask {
         return 'Menunggu Wi-Fi…';
       case TaskStatus.preparing:
         return 'Menyiapkan unduhan…';
+      case TaskStatus.refreshing:
+        return 'Memperbarui tautan unduhan…';
       case TaskStatus.downloading:
         if (kind == DownloadKind.audioOnly) return 'Mengunduh audio…';
+        if (kind == DownloadKind.file) return 'Mengunduh berkas…';
         if (merge && phase >= 2) return 'Mengunduh audio…';
         return 'Mengunduh video…';
       case TaskStatus.processing:
-        return merge ? 'Menggabungkan video & audio…' : 'Mengekstrak audio…';
+        if (kind == DownloadKind.audioOnly) return 'Mengekstrak audio…';
+        if (merge) return 'Menggabungkan video & audio…';
+        if (kind == DownloadKind.file) return 'Merapikan berkas…';
+        return 'Memproses video…';
       case TaskStatus.saving:
         return 'Menyimpan ke folder Download…';
       case TaskStatus.paused:
-        return 'Dijeda · lanjutkan kapan saja';
+        if (error != null && error!.isNotEmpty) return error!;
+        final percent = (overallProgress * 100).round();
+        return percent > 0 && percent < 100
+            ? 'Dijeda di $percent% · lanjutkan kapan saja'
+            : 'Dijeda · lanjutkan kapan saja';
       case TaskStatus.done:
         return locator != null && locator!.startsWith('content://')
             ? 'Tersimpan di Download/YtubeDownloader'
@@ -233,6 +352,8 @@ class HistoryItem {
     for (final kind in DownloadKind.values) {
       if (kind.name == raw) return kind;
     }
-    return mime.startsWith('audio') ? DownloadKind.audioOnly : DownloadKind.videoAudio;
+    if (mime.startsWith('audio')) return DownloadKind.audioOnly;
+    if (mime.startsWith('video') || mime == '*/*') return DownloadKind.videoAudio;
+    return DownloadKind.file;
   }
 }

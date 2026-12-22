@@ -50,7 +50,18 @@ class _SearchScreenState extends State<SearchScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _search() async {
+  static bool _isStaleEngine(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('page needs to be reloaded') ||
+        lower.contains('unable to extract') ||
+        lower.contains('unable to download webpage') ||
+        lower.contains('403') ||
+        lower.contains('forbidden') ||
+        lower.contains('failed to parse json');
+  }
+
+  Future<void> _search({bool allowAutoUpdate = true}) async {
+    if (!mounted) return;
     setState(() {
       _hits = null;
       _error = null;
@@ -62,19 +73,34 @@ class _SearchScreenState extends State<SearchScreen> {
     });
     try {
       final hits = await YtEngine.instance.search(widget.query);
+      _ticker?.cancel();
       if (!mounted) return;
       setState(() => _hits = hits);
     } on EngineException catch (error) {
+      _ticker?.cancel();
       if (!mounted) return;
-      final lower = error.message.toLowerCase();
+      // A stale bundled yt-dlp is the usual cause of a failed ytsearch.
+      // Update once automatically, then search again instead of leaving the
+      // user stuck on the error screen.
+      if (allowAutoUpdate && error.code != 'TIMEOUT' && _isStaleEngine(error.message)) {
+        _toast('Memperbarui mesin yt-dlp lalu mencari ulang…');
+        try {
+          await YtEngine.instance.update();
+          if (!mounted) return;
+          await _search(allowAutoUpdate: false);
+          return;
+        } catch (_) {
+          // Update failed: show the original search error below.
+          if (!mounted) return;
+        }
+      }
       setState(() {
-        _error = lower.contains('page needs to be reloaded') ||
-                lower.contains('403') ||
-                lower.contains('forbidden')
+        _error = _isStaleEngine(error.message)
             ? 'YouTube menolak permintaan pencarian. Coba perbarui mesin yt-dlp, lalu ulangi.'
             : error.message;
       });
     } catch (error) {
+      _ticker?.cancel();
       if (!mounted) return;
       setState(() => _error = 'Pencarian gagal: $error');
     } finally {
@@ -87,7 +113,7 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       await YtEngine.instance.update();
       _toast('Mesin yt-dlp diperbarui');
-      await _search();
+      await _search(allowAutoUpdate: false);
     } catch (error) {
       _toast('Gagal memperbarui: $error');
     } finally {
@@ -112,7 +138,9 @@ class _SearchScreenState extends State<SearchScreen> {
       _toast(
         lower.contains('sign in to confirm') || lower.contains('not a bot')
             ? 'YouTube meminta verifikasi. Impor cookies di menu Pengaturan.'
-            : error.message,
+            : lower.contains('timed out') || lower.contains('tepat waktu')
+                ? 'Koneksi terlalu lama. Periksa internet lalu coba lagi.'
+                : error.message,
       );
     } catch (error) {
       _toast('Gagal membaca video: $error');
@@ -158,10 +186,10 @@ class _SearchScreenState extends State<SearchScreen> {
     if (hits == null) return _buildLoading();
     if (hits.isEmpty) return _buildNoResults();
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       physics: const BouncingScrollPhysics(),
       itemCount: hits.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final hit = hits[index];
         return _ResultRow(
@@ -192,7 +220,9 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            seconds < 1 ? 'Menghubungi YouTube…' : '${formatEta(seconds)} berjalan',
+            seconds < 1
+                ? 'Menghubungi YouTube…'
+                : '${formatEta(seconds)} berjalan${seconds >= 12 ? ' · batas waktu 35 dtk' : ''}',
             style: TextStyle(fontSize: 11.5, color: c.faint),
           ),
         ],
@@ -273,14 +303,14 @@ class _ResultRow extends StatelessWidget {
     final c = AppPalette.of(context);
     return Material(
       color: c.surface,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: busy ? null : onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         child: Container(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(9),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: c.stroke),
           ),
           child: Row(
@@ -288,7 +318,7 @@ class _ResultRow extends StatelessWidget {
             children: [
               Stack(
                 children: [
-                  RemoteThumb(url: hit.thumbnail, width: 112, height: 64, radius: 10),
+                  RemoteThumb(url: hit.thumbnail, width: 108, height: 62, radius: 9),
                   if (hit.duration != null)
                     Positioned(
                       right: 4,

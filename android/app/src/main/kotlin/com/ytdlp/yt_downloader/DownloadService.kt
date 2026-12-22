@@ -150,7 +150,9 @@ class DownloadService : Service() {
         val existing = dir.listFiles()?.map { it.absolutePath }?.toHashSet() ?: emptySet<String>()
         val startedAt = System.currentTimeMillis()
         val request = YoutubeDLRequest(url).apply {
-            addOption("--no-playlist")
+            // Playlist slides (Instagram carousel, stories) carry their own
+            // --yes-playlist flag and must keep playlist processing enabled.
+            if ("--yes-playlist" !in mediaArgs) addOption("--no-playlist")
             addOption("--no-mtime")
             addOption("--no-warnings")
             addOption("--no-colors")
@@ -167,7 +169,10 @@ class DownloadService : Service() {
             // YouTube throttles each long request; smaller ranged chunks keep
             // the connection fast (measured ~20x on the same network).
             addOption("--http-chunk-size", "1M")
-            if (cookiesFile().exists()) {
+            // A job that brings its own Cookie header (TeraBox) must not also
+            // receive the YouTube cookies file, or the headers collide.
+            val hasOwnCookie = mediaArgs.any { it.startsWith("Cookie:", ignoreCase = true) }
+            if (!hasOwnCookie && cookiesFile().exists()) {
                 addOption("--cookies", cookiesFile().absolutePath)
             }
             mediaArgs.forEach { addOption(it) }

@@ -46,7 +46,6 @@ class EngineBadge extends StatelessWidget {
               decoration: BoxDecoration(
                 color: color,
                 shape: BoxShape.circle,
-                boxShadow: [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 8)],
               ),
             ),
             const SizedBox(width: 9),

@@ -23,7 +23,10 @@ class _AppShellState extends State<AppShell> {
       body: IndexedStack(
         index: _index,
         children: [
-          HomeScreen(onOpenDownloads: () => setState(() => _index = 1)),
+          HomeScreen(
+            onOpenDownloads: () => setState(() => _index = 1),
+            onOpenHome: () => setState(() => _index = 0),
+          ),
           const DownloadsScreen(),
           const SettingsScreen(),
         ],

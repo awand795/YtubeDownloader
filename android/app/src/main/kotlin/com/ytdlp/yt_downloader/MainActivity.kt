@@ -24,13 +24,17 @@ import androidx.core.content.FileProvider
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.YoutubeDLResponse
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Timer
+import java.util.TimerTask
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hosts the on-device yt-dlp engine (youtubedl-android) and the small amount of
@@ -142,10 +146,7 @@ class MainActivity : FlutterActivity() {
                 val limit = call.argument<Int>("limit") ?: 25
                 runAsync(result) {
                     ensureInitialized()
-                    val deadline = System.currentTimeMillis() + 8_000
-                    while (updating && System.currentTimeMillis() < deadline) {
-                        Thread.sleep(200)
-                    }
+                    waitForUpdate()
                     val request = YoutubeDLRequest(url).apply {
                         addOption("--dump-single-json")
                         addOption("--flat-playlist")
@@ -153,37 +154,39 @@ class MainActivity : FlutterActivity() {
                         addOption("--playlist-end", limit.toString())
                         addOption("--no-warnings")
                         addOption("--no-colors")
-                        addOption("--socket-timeout", "20")
+                        addOption("--socket-timeout", "15")
+                        addOption("--extractor-retries", "1")
                         if (cookiesFile.exists()) {
                             addOption("--cookies", cookiesFile.absolutePath)
                         }
                     }
-                    YoutubeDL.getInstance().execute(request).out.trim()
+                    executeWithTimeout(request, "playlist-${System.nanoTime()}", 30_000).out.trim()
                 }
             }
 
             "analyze" -> {
                 val url = call.argument<String>("url")
                     ?: return result.error("BAD_ARGS", "url wajib diisi", null)
+                // Carousels and stories are playlists; the caller asks for them
+                // explicitly. Everything else keeps the single-item behaviour.
+                val playlist = call.argument<Boolean>("playlist") ?: false
                 runAsync(result) {
                     ensureInitialized()
                     // Prefer a freshly updated engine when one is being fetched.
-                    val deadline = System.currentTimeMillis() + 8_000
-                    while (updating && System.currentTimeMillis() < deadline) {
-                        Thread.sleep(200)
-                    }
+                    waitForUpdate()
                     val request = YoutubeDLRequest(url).apply {
                         addOption("--dump-single-json")
-                        addOption("--no-playlist")
+                        addOption(if (playlist) "--yes-playlist" else "--no-playlist")
                         addOption("--no-warnings")
                         addOption("--no-check-formats")
                         addOption("--no-colors")
-                        addOption("--socket-timeout", "20")
+                        addOption("--socket-timeout", "15")
+                        addOption("--extractor-retries", "1")
                         if (cookiesFile.exists()) {
                             addOption("--cookies", cookiesFile.absolutePath)
                         }
                     }
-                    YoutubeDL.getInstance().execute(request).out.trim()
+                    executeWithTimeout(request, "analyze-${System.nanoTime()}", 60_000).out.trim()
                 }
             }
 
@@ -193,22 +196,48 @@ class MainActivity : FlutterActivity() {
                 val limit = call.argument<Int>("limit") ?: 15
                 runAsync(result) {
                     ensureInitialized()
-                    val deadline = System.currentTimeMillis() + 8_000
-                    while (updating && System.currentTimeMillis() < deadline) {
-                        Thread.sleep(200)
-                    }
+                    waitForUpdate()
                     val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
                         addOption("--dump-single-json")
                         addOption("--flat-playlist")
                         addOption("--no-warnings")
                         addOption("--no-colors")
-                        addOption("--socket-timeout", "20")
+                        addOption("--socket-timeout", "15")
+                        addOption("--extractor-retries", "1")
+                        addOption("--retries", "1")
                         if (cookiesFile.exists()) {
                             addOption("--cookies", cookiesFile.absolutePath)
                         }
                     }
-                    YoutubeDL.getInstance().execute(request).out.trim()
+                    // ytsearch builds its list from YouTube's results page. If
+                    // YouTube stalls, stop the process instead of letting the
+                    // search screen spin forever.
+                    executeWithTimeout(request, "search-${System.nanoTime()}", 25_000).out.trim()
                 }
+            }
+
+            "teraboxResolve" -> {
+                val url = call.argument<String>("url")
+                    ?: return result.error("BAD_ARGS", "url wajib diisi", null)
+                runAsync(result) { TeraboxResolver.resolve(applicationContext, url) }
+            }
+
+            "teraboxCookieStatus" -> result.success(
+                mapOf("hasCookie" to TeraboxResolver.hasCookie(applicationContext))
+            )
+
+            "saveTeraboxCookie" -> {
+                val content = call.argument<String>("content")
+                    ?: return result.error("BAD_ARGS", "content wajib diisi", null)
+                runAsync(result) {
+                    TeraboxResolver.saveCookie(applicationContext, content)
+                    mapOf("hasCookie" to TeraboxResolver.hasCookie(applicationContext))
+                }
+            }
+
+            "clearTeraboxCookie" -> runAsync(result) {
+                TeraboxResolver.clearCookie(applicationContext)
+                mapOf("hasCookie" to false)
             }
 
             "download" -> {
@@ -312,6 +341,29 @@ class MainActivity : FlutterActivity() {
                 result.success(if (path.isEmpty()) 0 else File(path).length())
             }
 
+            "saveCaption" -> {
+                val title = call.argument<String>("title") ?: "caption"
+                val content = call.argument<String>("content") ?: ""
+                if (needsLegacyStoragePermission()) {
+                    return result.error("PERMISSION_REQUIRED", "Izin penyimpanan diperlukan", null)
+                }
+                runAsync(result) {
+                    val safe = title
+                        .replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                        .take(80)
+                        .ifEmpty { "caption" }
+                    val temp = File(cacheDir, "caption-${System.nanoTime()}.txt")
+                    temp.writeText(content, Charsets.UTF_8)
+                    try {
+                        saveToDownloads(temp.absolutePath, "text/plain", "$safe caption.txt")
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            }
+
             "saveToDownloads" -> {
                 val path = call.argument<String>("path")
                     ?: return result.error("BAD_ARGS", "path wajib diisi", null)
@@ -374,16 +426,83 @@ class MainActivity : FlutterActivity() {
         handleSharedIntent(intent)
     }
 
-    /** Picks a YouTube link out of "Bagikan ke TubeGrab". */
+    /** Picks a link out of "Bagikan ke YtubeDownloader" or a supported "Buka dengan". */
     private fun handleSharedIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        val link = YOUTUBE_LINK.find(text)?.value ?: return
+        val payload = extractSharePayload(intent) ?: return
         val sink = linkSink
         if (sink != null) {
-            mainHandler.post { sink.success(link) }
+            mainHandler.post { sink.success(payload) }
         } else {
-            pendingSharedLink = link
+            pendingSharedLink = payload
+        }
+    }
+
+    /**
+     * Collects the shared caption (or clicked link). The whole caption is sent
+     * to Flutter so Dart can pick the first supported URL even when the text
+     * holds several links or extra words around the link.
+     */
+    private fun extractSharePayload(intent: Intent?): String? {
+        if (intent == null) return null
+        val candidates = ArrayList<String>()
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { candidates.add(it) }
+                intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.let { candidates.add(it) }
+                intent.clipData?.let { clip ->
+                    for (index in 0 until clip.itemCount) {
+                        val item = clip.getItemAt(index)
+                        item.text?.toString()?.let { candidates.add(it) }
+                        item.uri?.toString()?.let { candidates.add(it) }
+                    }
+                }
+                intent.dataString?.let { candidates.add(it) }
+            }
+            Intent.ACTION_VIEW -> intent.dataString?.let { candidates.add(it) }
+            else -> return null
+        }
+        val withUrl = candidates.firstOrNull { SHARE_LINK.containsMatchIn(it) }
+        val withDomain = candidates.firstOrNull { DOMAIN_LIKE.containsMatchIn(it.trim()) }
+        return (withUrl ?: withDomain ?: return null).trim().take(4000)
+    }
+
+    private fun waitForUpdate() {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (updating && System.currentTimeMillis() < deadline) {
+            Thread.sleep(200)
+        }
+    }
+
+    /**
+     * Runs yt-dlp with a hard deadline. On timeout the child process is killed
+     * so the Flutter call returns an error instead of hanging on a spinner.
+     */
+    private fun executeWithTimeout(
+        request: YoutubeDLRequest,
+        processId: String,
+        timeoutMs: Long,
+    ): YoutubeDLResponse {
+        val timedOut = AtomicBoolean(false)
+        val timer = Timer(true)
+        timer.schedule(object : TimerTask() {
+            override fun run() {
+                timedOut.set(true)
+                runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+            }
+        }, timeoutMs)
+        try {
+            val response = YoutubeDL.getInstance().execute(request, processId)
+            if (timedOut.get()) {
+                throw RuntimeException("Server tidak menjawab tepat waktu. Coba lagi.")
+            }
+            return response
+        } catch (e: YoutubeDL.CanceledException) {
+            if (timedOut.get()) {
+                throw RuntimeException("Server tidak menjawab tepat waktu. Coba lagi.")
+            }
+            throw e
+        } finally {
+            timer.cancel()
         }
     }
 
@@ -511,7 +630,9 @@ class MainActivity : FlutterActivity() {
         val existing = dir.listFiles()?.map { it.absolutePath }?.toHashSet() ?: emptySet<String>()
         val startedAt = System.currentTimeMillis()
         val request = YoutubeDLRequest(url).apply {
-            addOption("--no-playlist")
+            // Playlist items (Instagram carousel slides, stories) pass their own
+            // --yes-playlist flag; those jobs must keep playlist processing on.
+            if ("--yes-playlist" !in mediaArgs) addOption("--no-playlist")
             addOption("--no-mtime")
             addOption("--no-warnings")
             addOption("--no-colors")
@@ -797,9 +918,8 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
-        private val YOUTUBE_LINK = Regex(
-            """https?://(?:[A-Za-z0-9-]+\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/\S+"""
-        )
+        private val SHARE_LINK = Regex("https?://[^\\s<>\"']+")
+        private val DOMAIN_LIKE = Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:\\d+)?([/?#].*)?$")
 
         private const val TAG = "TubeGrab"
         private const val FOLDER_NAME = "YtubeDownloader"

@@ -29,7 +29,8 @@ class ActiveDownloadCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppPalette.of(context);
     final running = !task.isFinished;
-    final preparing = task.status == TaskStatus.preparing;
+    final preparing =
+        task.status == TaskStatus.preparing || task.status == TaskStatus.refreshing;
     final activity = task.activity;
     final done = task.status == TaskStatus.done;
     final failed = task.status == TaskStatus.failed || task.status == TaskStatus.canceled;
@@ -42,17 +43,8 @@ class ActiveDownloadCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: accent.withValues(alpha: 0.45)),
-        boxShadow: running
-            ? [
-                BoxShadow(
-                  color: c.accent.withValues(alpha: 0.10),
-                  blurRadius: 28,
-                  offset: Offset(0, 10),
-                ),
-              ]
-            : null,
       ),
       padding: EdgeInsets.all(14),
       child: Column(
@@ -150,13 +142,7 @@ class ActiveDownloadCard extends StatelessWidget {
                           Container(color: c.stroke),
                           FractionallySizedBox(
                             widthFactor: task.overallProgress.clamp(0.02, 1),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [c.accent, c.accentWarm],
-                                ),
-                              ),
-                            ),
+                            child: Container(color: c.accent),
                           ),
                         ],
                       ),
@@ -320,7 +306,7 @@ class _ElapsedTextState extends State<_ElapsedText> {
     final c = AppPalette.of(context);
     final seconds = DateTime.now().difference(widget.startedAt).inSeconds;
     return Text(
-      seconds < 1 ? 'Menghubungi YouTube…' : '${formatEta(seconds)} berjalan',
+      seconds < 1 ? 'Menghubungi server…' : '${formatEta(seconds)} berjalan',
       style: TextStyle(fontSize: 11.5, color: c.muted),
     );
   }

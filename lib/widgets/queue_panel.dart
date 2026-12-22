@@ -21,7 +21,7 @@ class QueuePanel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: c.stroke),
       ),
       child: Column(
@@ -65,9 +65,17 @@ class QueuePanel extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(
-                    task.isPaused ? Icons.pause_circle_outline_rounded : Icons.schedule_rounded,
+                    task.isPaused && task.error != null
+                        ? Icons.error_outline_rounded
+                        : task.isPaused
+                            ? Icons.pause_circle_outline_rounded
+                            : Icons.schedule_rounded,
                     size: 15,
-                    color: task.isPaused ? c.amber : c.faint,
+                    color: task.isPaused && task.error != null
+                        ? c.danger
+                        : task.isPaused
+                            ? c.amber
+                            : c.faint,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -81,10 +89,18 @@ class QueuePanel extends StatelessWidget {
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
                         ),
                         Text(
-                          '${task.label} · ${task.statusLabel}',
-                          maxLines: 1,
+                          task.isPaused && task.error != null
+                              ? task.error!
+                              : '${task.label} · ${task.statusLabel}',
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10.5, color: c.faint),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            height: 1.35,
+                            color: task.isPaused && task.error != null
+                                ? c.danger
+                                : c.faint,
+                          ),
                         ),
                       ],
                     ),
@@ -92,7 +108,7 @@ class QueuePanel extends StatelessWidget {
                   if (task.isPaused)
                     TextButton(
                       onPressed: () => manager.resume(task),
-                      child: const Text('Lanjut'),
+                      child: Text(task.error != null ? 'Coba lagi' : 'Lanjut'),
                     ),
                   IconButton(
                     onPressed: () => manager.cancelTask(task),

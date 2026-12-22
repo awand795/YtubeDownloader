@@ -10,6 +10,7 @@ import '../models/download_item.dart';
 import '../models/download_options.dart';
 import '../models/video_info.dart';
 import 'engine.dart';
+import 'terabox_service.dart';
 
 /// Owns the download queue (one task at a time, the rest waits), pause/resume,
 /// and the persisted history list.
@@ -19,6 +20,7 @@ class DownloadManager extends ChangeNotifier {
   static final DownloadManager instance = DownloadManager._();
 
   static const _historyKey = 'history_v1';
+  static const _pendingKey = 'pending_v1';
 
   final List<DownloadTask> _waiting = [];
   final List<DownloadTask> _paused = [];
@@ -56,20 +58,45 @@ class DownloadManager extends ChangeNotifier {
 
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_historyKey);
-    if (raw == null) return;
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is List) {
-        _history = decoded
-            .whereType<Map>()
-            .map((map) => HistoryItem.fromJson(map.cast<String, dynamic>()))
-            .where((item) => item.locator.isNotEmpty)
-            .toList();
-        notifyListeners();
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _history = decoded
+              .whereType<Map>()
+              .map((map) => HistoryItem.fromJson(map.cast<String, dynamic>()))
+              .where((item) => item.locator.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {
+        // Corrupted history should never block the app.
       }
-    } catch (_) {
-      // Corrupted history should never block the app.
     }
+
+    // Restore unfinished downloads as paused. Their .part files are still in
+    // the work folder, so they can be continued days later.
+    final rawPending = prefs.getString(_pendingKey);
+    if (rawPending != null) {
+      try {
+        final decoded = jsonDecode(rawPending);
+        if (decoded is List) {
+          for (final entry in decoded.whereType<Map>()) {
+            final map = entry.cast<String, dynamic>();
+            final taskMap = map['task'];
+            final jobMap = map['job'];
+            if (taskMap is! Map || jobMap is! Map) continue;
+            final task = DownloadTask.fromPendingJson(taskMap.cast<String, dynamic>());
+            final job = DownloadJob.fromJson(jobMap.cast<String, dynamic>());
+            if (task.id.isEmpty || job.url.isEmpty || _jobs.containsKey(task.id)) continue;
+            _jobs[task.id] = job;
+            _paused.add(task);
+          }
+        }
+      } catch (_) {
+        // A corrupted queue must not block history from loading.
+      }
+    }
+    if (_history.isNotEmpty || _paused.isNotEmpty) notifyListeners();
   }
 
   void _onProgress(EngineProgress event) {
@@ -119,8 +146,25 @@ class DownloadManager extends ChangeNotifier {
         thumbnail: info.thumbnail,
         duration: info.duration,
         option: option,
+        outputTemplate: option.outputTemplate ?? _stableTemplate(info),
+        refreshUrl: info.url,
       ),
     );
+  }
+
+  /// Fixes the title part of the filename at selection time so a download
+  /// continued days later still maps to the same `.part` file even when the
+  /// service changes the title text.
+  String _stableTemplate(VideoInfo info) {
+    var title = info.title
+        .replaceAll('%', '%%')
+        .replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (title.length > 90) title = title.substring(0, 90).trim();
+    if (title.isEmpty) title = 'video';
+    final id = info.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+    return id.isEmpty ? '$title.%(ext)s' : '$title [$id].%(ext)s';
   }
 
   Future<void> enqueue(DownloadJob job) => enqueueAll([job]);
@@ -144,6 +188,7 @@ class DownloadManager extends ChangeNotifier {
       _jobs[task.id] = job;
       _waiting.add(task);
     }
+    await _persistPending();
     notifyListeners();
     unawaited(_pump());
   }
@@ -266,8 +311,9 @@ class DownloadManager extends ChangeNotifier {
       if (error.code == 'PAUSED') {
         // Paused from the notification while the app was in the background.
         task.status = TaskStatus.paused;
-        _paused.add(task);
+        if (!_paused.contains(task)) _paused.add(task);
         if (identical(_active, task)) _active = null;
+        await _persistPending();
         notifyListeners();
         return;
       }
@@ -275,32 +321,71 @@ class DownloadManager extends ChangeNotifier {
         task
           ..status = TaskStatus.canceled
           ..error = null;
+        _jobs.remove(task.id);
       } else {
-        task.error = _friendlyError(error);
-        task.status = TaskStatus.failed;
+        // Keep the job and its partial file. The task waits in the queue with
+        // its error; tapping "Coba lagi" refreshes the link and continues
+        // from the last downloaded byte.
+        task
+          ..error = _friendlyError(error)
+          ..status = TaskStatus.paused;
+        if (identical(_active, task)) _active = null;
+        if (!_paused.contains(task)) _paused.add(task);
       }
-      _jobs.remove(task.id);
+      await _persistPending();
     } catch (error) {
       if (task.status == TaskStatus.paused) return;
       task
-        ..status = TaskStatus.failed
-        ..error = error.toString();
-      _jobs.remove(task.id);
+        ..error = error.toString()
+        ..status = TaskStatus.paused;
+      if (identical(_active, task)) _active = null;
+      if (!_paused.contains(task)) _paused.add(task);
+      await _persistPending();
     }
     notifyListeners();
   }
 
-  /// Retries transient network failures and refreshes a stale yt-dlp once.
+  static bool _looksExpired(String lower) =>
+      lower.contains('403') ||
+      lower.contains('forbidden') ||
+      lower.contains('404') ||
+      lower.contains('410') ||
+      lower.contains('expired') ||
+      lower.contains('unable to extract') ||
+      lower.contains('unable to download webpage') ||
+      lower.contains('page needs to be reloaded') ||
+      lower.contains('requested format is not available');
+
+  static bool _looksTransient(String lower) =>
+      lower.contains('timed out') ||
+      lower.contains('timeout') ||
+      lower.contains('connection') ||
+      lower.contains('reset') ||
+      lower.contains('429') ||
+      lower.contains('http error 5') ||
+      lower.contains('temporarily unavailable');
+
+  /// Retries transient network failures, renews an expired link and refreshes
+  /// a stale yt-dlp once. yt-dlp keeps its `.part` file, so every retry
+  /// continues from the last downloaded byte instead of starting over.
   Future<String> _downloadWithRetry(DownloadTask task, DownloadJob job) async {
-    final args = [...job.option.args, ..._sidecarArgs(job.option)];
     var refreshedEngine = false;
-    var attempt = 0;
+    var refreshedLink = false;
+    var transientRetries = 0;
     while (true) {
+      if (task.status == TaskStatus.paused) {
+        throw EngineException('Unduhan dijeda', code: 'PAUSED');
+      }
+      if (task.status == TaskStatus.canceled) {
+        throw EngineException('Unduhan dibatalkan', code: 'CANCELLED');
+      }
+      final args = [...job.option.args, ..._sidecarArgs(job.option)];
       try {
         return await YtEngine.instance.download(
           url: job.url,
           args: args,
           taskId: task.id,
+          template: job.outputTemplate,
         );
       } on EngineException catch (error) {
         if (task.status == TaskStatus.paused ||
@@ -309,33 +394,81 @@ class DownloadManager extends ChangeNotifier {
           rethrow;
         }
         final lower = error.message.toLowerCase();
-        final stale = lower.contains('page needs to be reloaded') ||
-            lower.contains('unable to extract') ||
-            lower.contains('403') ||
-            lower.contains('forbidden');
-        final transient = lower.contains('timed out') ||
-            lower.contains('timeout') ||
-            lower.contains('connection') ||
-            lower.contains('reset') ||
-            lower.contains('429') ||
-            lower.contains('http error 5') ||
-            lower.contains('temporarily unavailable');
+        final expired = _looksExpired(lower);
+        final transient = _looksTransient(lower);
 
-        if (stale && !refreshedEngine && attempt < 2) {
+        // 1. Renew the link (TeraBox dlink or a fresh analysis for yt-dlp).
+        if (expired && !refreshedLink && job.canRefresh) {
+          refreshedLink = true;
+          task
+            ..attempt += 1
+            ..status = TaskStatus.refreshing;
+          notifyListeners();
+          try {
+            await _refreshJob(job);
+          } on EngineException catch (refreshError) {
+            final refreshLower = refreshError.message.toLowerCase();
+            if (_looksExpired(refreshLower) && !refreshedEngine) {
+              refreshedEngine = true;
+              try {
+                await YtEngine.instance.update();
+              } catch (_) {}
+              refreshedLink = false;
+              if (task.status == TaskStatus.paused) {
+                throw EngineException('Unduhan dijeda', code: 'PAUSED');
+              }
+              task
+                ..attempt += 1
+                ..status = TaskStatus.preparing;
+              notifyListeners();
+              continue;
+            }
+            rethrow;
+          }
+          if (task.status == TaskStatus.paused) {
+            throw EngineException('Unduhan dijeda', code: 'PAUSED');
+          }
+          if (task.status == TaskStatus.canceled) {
+            throw EngineException('Unduhan dibatalkan', code: 'CANCELLED');
+          }
+          task
+            ..attempt += 1
+            ..status = TaskStatus.preparing;
+          notifyListeners();
+          continue;
+        }
+
+        // 2. A stale yt-dlp is the other common reason a link stops working.
+        if (expired && !refreshedEngine) {
           refreshedEngine = true;
-          task.attempt = ++attempt;
+          task
+            ..attempt += 1
+            ..status = TaskStatus.refreshing;
           notifyListeners();
           try {
             await YtEngine.instance.update();
           } catch (_) {
             // A fallback engine may still work; the retry will tell.
           }
+          if (task.status == TaskStatus.paused) {
+            throw EngineException('Unduhan dijeda', code: 'PAUSED');
+          }
+          if (task.status == TaskStatus.canceled) {
+            throw EngineException('Unduhan dibatalkan', code: 'CANCELLED');
+          }
+          task
+            ..attempt += 1
+            ..status = TaskStatus.preparing;
+          notifyListeners();
           continue;
         }
-        if (transient && attempt < 2) {
-          task.attempt = ++attempt;
+
+        // 3. Short network hiccups: retry with backoff.
+        if (transient && transientRetries < 2) {
+          transientRetries += 1;
+          task.attempt += 1;
           notifyListeners();
-          await Future<void>.delayed(Duration(seconds: 2 * attempt));
+          await Future<void>.delayed(Duration(seconds: 2 * transientRetries));
           continue;
         }
         rethrow;
@@ -343,8 +476,134 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// Gets a fresh download URL for the same media without touching the
+  /// partial file. TeraBox shares are re-read for a new signed dlink; yt-dlp
+  /// links are analysed again so the format selector uses fresh streams.
+  Future<void> _refreshJob(DownloadJob job) async {
+    if (job.isTerabox) {
+      final shareUrl = job.refreshUrl;
+      if (shareUrl == null || shareUrl.isEmpty) {
+        throw EngineException(
+          'Tautan sumber TeraBox tidak tersimpan. Unduh ulang dari tautan berbagi.',
+          code: 'NO_SOURCE',
+        );
+      }
+      final share = await YtEngine.instance.teraboxResolve(shareUrl);
+      TeraboxFile? match;
+      for (final file in share.files) {
+        if (file.fsId == job.teraboxFileId) {
+          match = file;
+          break;
+        }
+      }
+      if (match == null) {
+        for (final file in share.files) {
+          if (file.name == job.title) {
+            match = file;
+            break;
+          }
+        }
+      }
+      final file = match;
+      if (file == null) {
+        throw EngineException(
+          'Berkas "${job.title}" sudah tidak ada di tautan TeraBox. Batalkan lalu pilih file lain.',
+          code: 'NOT_FOUND',
+        );
+      }
+      if (!file.hasDirectLink) {
+        throw EngineException(
+          'Tautan TeraBox perlu diperbarui, tetapi cookies TeraBox belum diatur atau sudah kedaluwarsa. '
+          'Buka Pengaturan → Cookies TeraBox, lalu tekan Coba lagi.',
+          code: 'TERABOX_COOKIE',
+        );
+      }
+      final args = <String>['--no-playlist'];
+      file.headers.forEach((key, value) => args.addAll(['--add-header', '$key: $value']));
+      job.url = file.dlink;
+      job.option = job.option.copyWith(
+        args: args,
+        bytes: file.size > 0 ? file.size : job.option.bytes,
+      );
+      return;
+    }
+
+    final refreshUrl = job.refreshUrl;
+    if (refreshUrl == null || refreshUrl.isEmpty) {
+      throw EngineException('Tautan sumber tidak tersedia untuk diperbarui.', code: 'NO_SOURCE');
+    }
+    final playlistIndex = job.playlistIndex;
+    final json = await YtEngine.instance.analyze(
+      refreshUrl,
+      playlist: playlistIndex != null,
+    );
+    final VideoInfo info;
+    if (playlistIndex != null) {
+      final rawEntries = json['entries'];
+      final position = playlistIndex - 1;
+      if (rawEntries is! List ||
+          position < 0 ||
+          position >= rawEntries.length ||
+          rawEntries[position] is! Map) {
+        throw EngineException(
+          'Bagian $playlistIndex dari postingan ini sudah tidak tersedia. '
+          'Batalkan lalu pilih ulang dari tautan.',
+          code: 'FORMAT_GONE',
+        );
+      }
+      final entry = (rawEntries[position] as Map).cast<String, dynamic>();
+      if ((entry['webpage_url'] as String?)?.trim().isEmpty ?? true) {
+        entry['webpage_url'] = refreshUrl;
+      }
+      info = VideoInfo.fromJson(entry);
+    } else {
+      info = VideoInfo.fromJson(json);
+    }
+    final options = buildDownloadOptions(info, job.option.kind);
+    DownloadOption? match;
+    for (final option in options) {
+      if (option.title == job.option.title) {
+        match = option;
+        break;
+      }
+    }
+    if (match == null && job.option.kind == DownloadKind.audioOnly) {
+      for (final option in options) {
+        if (option.container == job.option.container) {
+          match = option;
+          break;
+        }
+      }
+    }
+    final fresh = match;
+    if (fresh == null) {
+      throw EngineException(
+        'Format ${job.option.title} untuk tautan ini sudah tidak tersedia. '
+        'Batalkan lalu pilih ulang dari tautan.',
+        code: 'FORMAT_GONE',
+      );
+    }
+    job.option = playlistIndex == null
+        ? fresh
+        : fresh.copyWith(
+            args: [
+              ...fresh.args,
+              '--yes-playlist',
+              '--playlist-items',
+              '$playlistIndex',
+            ],
+          );
+    if (playlistIndex != null) {
+      // Playlist jobs always re-download the page URL and pick the same slide.
+      job.url = refreshUrl;
+    } else if (info.url.isNotEmpty) {
+      job.url = info.url;
+    }
+  }
+
   bool _sidecarsEnabled(DownloadOption option) =>
-      AppSettings.instance.saveSubtitles && option.kind != DownloadKind.audioOnly;
+      AppSettings.instance.saveSubtitles &&
+      (option.kind == DownloadKind.videoAudio || option.kind == DownloadKind.videoOnly);
 
   List<String> _sidecarArgs(DownloadOption option) {
     if (!_sidecarsEnabled(option)) return const [];
@@ -368,8 +627,8 @@ class DownloadManager extends ChangeNotifier {
           'lalu unduh ulang.\n${error.message}';
     }
     if (lower.contains('403') || lower.contains('forbidden')) {
-      return 'YouTube menolak unduhan (HTTP 403). Coba perbarui mesin di menu Pengaturan '
-          'atau impor cookies YouTube.\n${error.message}';
+      return 'Server menolak unduhan (HTTP 403). Tekan Coba lagi untuk memperbarui tautan, '
+          'atau perbarui mesin/cookies di Pengaturan.\n${error.message}';
     }
     return error.message;
   }
@@ -404,10 +663,13 @@ class DownloadManager extends ChangeNotifier {
   Future<void> pause() async {
     final task = _active;
     if (task == null || task.isFinished || task.status == TaskStatus.paused) return;
-    task.status = TaskStatus.paused;
-    _paused.add(task);
+    task
+      ..status = TaskStatus.paused
+      ..error = null;
+    if (!_paused.contains(task)) _paused.add(task);
     _active = null;
     notifyListeners();
+    await _persistPending();
     try {
       await YtEngine.instance.cancel(task.id);
     } catch (_) {}
@@ -421,6 +683,7 @@ class DownloadManager extends ChangeNotifier {
       ..error = null;
     _waiting.insert(0, task);
     notifyListeners();
+    await _persistPending();
     unawaited(_pump());
   }
 
@@ -434,6 +697,7 @@ class DownloadManager extends ChangeNotifier {
       task.status = TaskStatus.canceled;
       _jobs.remove(task.id);
       notifyListeners();
+      await _persistPending();
       await _pump();
     }
   }
@@ -447,6 +711,7 @@ class DownloadManager extends ChangeNotifier {
     _jobs.remove(task.id);
     _active = null;
     notifyListeners();
+    await _persistPending();
     try {
       await YtEngine.instance.cancel(task.id);
     } catch (_) {}
@@ -520,12 +785,45 @@ class DownloadManager extends ChangeNotifier {
   Future<void> shareHistory(HistoryItem item) =>
       YtEngine.instance.share(item.locator, item.mime);
 
+  /// Unfinished tasks kept on disk so paused downloads and their jobs survive
+  /// an app restart (and can be resumed days later).
+  List<Map<String, dynamic>> _pendingSnapshot() {
+    final tasks = <DownloadTask>[
+      ..._paused,
+      ..._waiting,
+      if (_active != null && !_active!.isFinished) _active!,
+    ];
+    final seen = <String>{};
+    final entries = <Map<String, dynamic>>[];
+    for (final task in tasks) {
+      if (!seen.add(task.id)) continue;
+      final job = _jobs[task.id];
+      if (job == null) continue;
+      entries.add({'task': task.toPendingJson(), 'job': job.toJson()});
+    }
+    return entries;
+  }
+
+  Future<void> _persistPending() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_pendingKey, jsonEncode(_pendingSnapshot()));
+    } catch (_) {
+      // Keep the queue in memory even when preferences are unavailable.
+    }
+  }
+
   Future<void> _persist() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _historyKey,
-      jsonEncode(_history.map((item) => item.toJson()).toList()),
-    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _historyKey,
+        jsonEncode(_history.map((item) => item.toJson()).toList()),
+      );
+      await prefs.setString(_pendingKey, jsonEncode(_pendingSnapshot()));
+    } catch (_) {
+      // History still lives in memory for this session.
+    }
   }
 
   @override

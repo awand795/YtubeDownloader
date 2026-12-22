@@ -165,4 +165,90 @@ void main() {
     final options = buildDownloadOptions(info, DownloadKind.videoAudio);
     expect(defaultOption(options, DownloadKind.videoAudio)?.title, '1080');
   });
+
+  test('formats with unknown codecs and no height (LinkedIn) still download', () {
+    final linkedin = VideoInfo.fromJson({
+      'id': 'urn:li:activity:1',
+      'title': 'Postingan LinkedIn',
+      'webpage_url': 'https://www.linkedin.com/posts/user_post-1',
+      'extractor': 'LinkedIn',
+      'formats': [
+        {'format_id': '0', 'ext': 'mp4', 'protocol': 'https'},
+        {'format_id': '1', 'ext': 'mp4', 'protocol': 'https'},
+      ],
+    });
+    expect(linkedin.formats, hasLength(2));
+    final options = buildDownloadOptions(linkedin, DownloadKind.videoAudio);
+    expect(options.single.title, 'Terbaik');
+    expect(options.single.args, containsAll(['-f', 'b[ext=mp4]/b', '--remux-video', 'mp4']));
+    expect(buildDownloadOptions(linkedin, DownloadKind.videoOnly), isEmpty);
+    expect(buildDownloadOptions(linkedin, DownloadKind.audioOnly), isNotEmpty);
+  });
+
+  test('TikTok watermarked copies are hidden and slideshow audio still offers audio', () {
+    final tiktok = VideoInfo.fromJson({
+      'id': '7350000000000000000',
+      'title': 'TikTok uji',
+      'webpage_url': 'https://www.tiktok.com/@uji/video/7350000000000000000',
+      'extractor': 'TikTok',
+      'formats': [
+        {
+          'format_id': 'play_addr-0',
+          'ext': 'mp4',
+          'vcodec': 'h264',
+          'acodec': 'aac',
+          'height': 720,
+          'format_note': 'Direct video',
+          'protocol': 'https',
+        },
+        {
+          'format_id': 'download_addr-0',
+          'ext': 'mp4',
+          'vcodec': 'h264',
+          'acodec': 'aac',
+          'height': 1080,
+          'format_note': 'Download video, watermarked',
+          'protocol': 'https',
+        },
+      ],
+    });
+    expect(tiktok.formats.any((f) => f.isWatermarked), isFalse);
+    final options = buildDownloadOptions(tiktok, DownloadKind.videoAudio);
+    expect(options.map((o) => o.title), ['720']);
+
+    final slideshow = VideoInfo.fromJson({
+      'id': '7253412088251534594',
+      'title': 'Slideshow uji',
+      'webpage_url': 'https://www.tiktok.com/@uji/video/7253412088251534594',
+      'extractor': 'TikTok',
+      'formats': [
+        {
+          'format_id': 'audio',
+          'ext': 'm4a',
+          'vcodec': 'none',
+          'acodec': 'aac',
+          'abr': 128,
+          'protocol': 'https',
+        },
+      ],
+    });
+    expect(buildDownloadOptions(slideshow, DownloadKind.videoAudio), isEmpty);
+    expect(buildDownloadOptions(slideshow, DownloadKind.videoOnly), isEmpty);
+    expect(buildDownloadOptions(slideshow, DownloadKind.audioOnly), isNotEmpty);
+  });
+
+  test('image-only formats do not pretend to be audio', () {
+    final imageOnly = VideoInfo.fromJson({
+      'id': 'pin1',
+      'title': 'Gambar',
+      'webpage_url': 'https://www.pinterest.com/pin/1/',
+      'extractor': 'Pinterest',
+      'formats': [
+        {'format_id': 'img', 'ext': 'jpg', 'vcodec': 'none', 'acodec': 'none', 'protocol': 'https'},
+      ],
+    });
+    expect(imageOnly.hasImage, isTrue);
+    expect(buildDownloadOptions(imageOnly, DownloadKind.videoAudio), isEmpty);
+    expect(buildDownloadOptions(imageOnly, DownloadKind.audioOnly), isEmpty);
+  });
 }

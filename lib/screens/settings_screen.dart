@@ -7,7 +7,7 @@ import '../core/theme.dart';
 import '../services/download_manager.dart';
 import '../services/engine.dart';
 
-/// Settings tab: appearance, yt-dlp engine and YouTube cookies.
+/// Settings tab: appearance, yt-dlp engine and service cookies.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -24,6 +24,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _cookiesExists = false;
   int _cookiesSize = 0;
   bool _cookiesBusy = false;
+  bool _teraboxCookie = false;
+  bool _teraboxBusy = false;
 
   AppPalette get c => AppPalette.of(context);
 
@@ -65,6 +67,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {
       // Cookie status is cosmetic; ignore a backend that is not ready yet.
     }
+    try {
+      final hasTerabox = await YtEngine.instance.teraboxHasCookie();
+      if (!mounted) return;
+      setState(() => _teraboxCookie = hasTerabox);
+    } catch (_) {
+      // Same here: the section simply stays at its last known state.
+    }
   }
 
   void _toast(String message) {
@@ -98,7 +107,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(
         title: Text(
           'Pengaturan',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
+          style: TextStyle(
+            fontFamily: AppFonts.display,
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: c.text,
+          ),
         ),
       ),
       body: ListView(
@@ -112,6 +126,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildEngineSection(),
           const SizedBox(height: 14),
           _buildCookiesSection(),
+          const SizedBox(height: 14),
+          _buildTeraboxSection(),
           const SizedBox(height: 14),
           _buildCrashSection(),
           const SizedBox(height: 14),
@@ -197,7 +213,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: c.stroke),
       ),
       child: Column(
@@ -300,10 +316,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: FilledButton.icon(
             onPressed: _updating ? null : _updateEngine,
             icon: _updating
-                ? const SizedBox(
+                ? SizedBox(
                     width: 15,
                     height: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: c.onAccent),
                   )
                 : const Icon(Icons.system_update_alt_rounded, size: 18),
             label: Text(_updating ? 'Memperbarui…' : 'Perbarui mesin sekarang'),
@@ -336,7 +352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildCookiesSection() {
     return _section(
       icon: Icons.cookie_outlined,
-      title: 'Cookies YouTube (opsional)',
+      title: 'Cookies layanan (opsional)',
       children: [
         Row(
           children: [
@@ -367,8 +383,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Gunakan bila YouTube meminta "Sign in to confirm you\'re not a bot". '
-          'Impor berkas cookies.txt (format Netscape) dari browser Anda.',
+          'Dipakai untuk YouTube (verifikasi "bukan bot"), Instagram (Story, Highlight, '
+          'postingan privat), Facebook (video privat/umur terbatas), TikTok, dan Reddit. '
+          'Impor berkas cookies.txt (format Netscape) dari browser Anda; satu berkas '
+          'bisa berisi cookies beberapa layanan sekaligus.',
           style: TextStyle(fontSize: 11.5, height: 1.45, color: c.muted),
         ),
         const SizedBox(height: 12),
@@ -423,6 +441,157 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ],
     );
+  }
+
+  Widget _buildTeraboxSection() {
+    return _section(
+      icon: Icons.cloud_outlined,
+      title: 'Cookies TeraBox (opsional)',
+      children: [
+        Row(
+          children: [
+            Text('Status', style: TextStyle(fontSize: 11.5, color: c.faint)),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: _teraboxCookie ? c.mint.withValues(alpha: 0.12) : c.surfaceAlt,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: _teraboxCookie ? c.mint.withValues(alpha: 0.4) : c.stroke,
+                ),
+              ),
+              child: Text(
+                _teraboxCookie ? 'Aktif · unduh file asli' : 'Belum diatur',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: _teraboxCookie ? c.mint : c.faint,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'TeraBox hanya memberi tautan unduh file asli ke akun gratis.\n'
+          '1. Masuk ke terabox.com di browser (boleh mode desktop).\n'
+          '2. Buka cookie situs untuk terabox.com, salin nilai cookie "ndus".\n'
+          '3. Tempel di sini. Tanpa cookies, video hanya bisa dipratinjau 30 detik.',
+          style: TextStyle(fontSize: 11.5, height: 1.5, color: c.muted),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _teraboxBusy ? null : _pasteTeraboxCookie,
+                icon: _teraboxBusy
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                      )
+                    : const Icon(Icons.content_paste_rounded, size: 16),
+                label: const Text('Tempel cookies TeraBox'),
+              ),
+            ),
+            if (_teraboxCookie) ...[
+              const SizedBox(width: 4),
+              IconButton(
+                onPressed: _teraboxBusy ? null : _clearTeraboxCookie,
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                color: c.danger,
+                tooltip: 'Hapus cookies TeraBox',
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pasteTeraboxCookie() async {
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Tempel cookies TeraBox'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Salin nilai cookie "ndus" dari terabox.com. Boleh berupa nilai saja atau "ndus=...".',
+              style: TextStyle(fontSize: 11.5, height: 1.45, color: c.muted),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: controller,
+              maxLines: 4,
+              style: TextStyle(fontSize: 12, color: c.text),
+              decoration: InputDecoration(
+                hintText: 'ndus=…',
+                filled: true,
+                fillColor: c.surfaceLowest,
+                contentPadding: const EdgeInsets.all(12),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: c.stroke),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: c.stroke),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: c.accent),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text('Batal', style: TextStyle(color: c.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final value = controller.text.trim();
+    if (value.isEmpty) {
+      _toast('Cookie TeraBox masih kosong');
+      return;
+    }
+    setState(() => _teraboxBusy = true);
+    try {
+      final saved = await YtEngine.instance.saveTeraboxCookie(value);
+      if (mounted) setState(() => _teraboxCookie = saved);
+      _toast(saved ? 'Cookies TeraBox disimpan' : 'Cookie tidak dikenali');
+    } catch (error) {
+      _toast('Gagal menyimpan: $error');
+    } finally {
+      if (mounted) setState(() => _teraboxBusy = false);
+    }
+  }
+
+  Future<void> _clearTeraboxCookie() async {
+    setState(() => _teraboxBusy = true);
+    try {
+      await YtEngine.instance.clearTeraboxCookie();
+      if (mounted) setState(() => _teraboxCookie = false);
+      _toast('Cookies TeraBox dihapus');
+    } catch (error) {
+      _toast('Gagal menghapus: $error');
+    } finally {
+      if (mounted) setState(() => _teraboxBusy = false);
+    }
   }
 
   Future<void> _pasteCookies() async {

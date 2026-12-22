@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../models/download_item.dart';
 import '../models/search_hit.dart';
+import 'terabox_service.dart';
 
 /// Raised for anything the native yt-dlp engine reports.
 class EngineException implements Exception {
@@ -89,7 +90,11 @@ class YtEngine {
 
   /// Flat list of playlist entries (id, title, duration, thumbnail).
   Future<List<SearchHit>> playlist(String url, {int limit = 25}) async {
-    final raw = await _invoke<String>('playlist', {'url': url, 'limit': limit});
+    final raw = await _invoke<String>(
+      'playlist',
+      {'url': url, 'limit': limit},
+      const Duration(seconds: 40),
+    );
     if (raw == null || raw.isEmpty) {
       throw EngineException('Playlist tidak mengembalikan data.');
     }
@@ -151,10 +156,16 @@ class YtEngine {
     return dir ?? '';
   }
 
-  Future<Map<String, dynamic>> analyze(String url) async {
-    final raw = await _invoke<String>('analyze', {'url': url});
+  /// Reads a link. With [playlist] true, yt-dlp keeps playlist/carousel
+  /// results (Instagram carousel and stories, SoundCloud sets, ...).
+  Future<Map<String, dynamic>> analyze(String url, {bool playlist = false}) async {
+    final raw = await _invoke<String>(
+      'analyze',
+      {'url': url, 'playlist': playlist},
+      const Duration(seconds: 70),
+    );
     if (raw == null || raw.isEmpty) {
-      throw EngineException('YouTube tidak mengembalikan data untuk tautan ini.');
+      throw EngineException('Layanan tidak mengembalikan data untuk tautan ini.');
     }
     final start = raw.indexOf('{');
     final end = raw.lastIndexOf('}');
@@ -170,9 +181,13 @@ class YtEngine {
 
   /// Searches YouTube by title through `ytsearch`, without downloading.
   Future<List<SearchHit>> search(String query, {int limit = 15}) async {
-    final raw = await _invoke<String>('search', {'query': query, 'limit': limit});
+    final raw = await _invoke<String>(
+      'search',
+      {'query': query, 'limit': limit},
+      const Duration(seconds: 35),
+    );
     if (raw == null || raw.isEmpty) {
-      throw EngineException('YouTube tidak mengembalikan hasil pencarian.');
+      throw EngineException('Pencarian tidak mengembalikan hasil.');
     }
     final start = raw.indexOf('{');
     final end = raw.lastIndexOf('}');
@@ -196,12 +211,13 @@ class YtEngine {
     required String url,
     required List<String> args,
     required String taskId,
+    String? template,
   }) async {
     final path = await _invoke<String>('download', {
       'url': url,
       'args': args,
       'taskId': taskId,
-      'template': '%(title).100B [%(id)s].%(ext)s',
+      'template': template ?? '%(title).100B [%(id)s].%(ext)s',
     });
     if (path == null || path.isEmpty) {
       throw EngineException('Unduhan selesai tanpa menghasilkan berkas.');
@@ -217,6 +233,30 @@ class YtEngine {
   Future<int> fileSize(String path) async {
     final size = await _invoke<int>('fileSize', {'path': path});
     return size ?? 0;
+  }
+
+  /// Saves a post caption/description as `<title> caption.txt` in Download.
+  Future<String> saveCaption({required String title, required String content}) async {
+    Future<String?> invoke() => _invoke<String>('saveCaption', {
+          'title': title,
+          'content': content,
+        });
+    try {
+      final result = await invoke();
+      if (result == null || result.isEmpty) {
+        throw EngineException('Gagal menyimpan caption.');
+      }
+      return result;
+    } on EngineException catch (error) {
+      if (error.code == 'PERMISSION_REQUIRED') {
+        final granted = await requestStoragePermission();
+        if (granted) {
+          final result = await invoke();
+          if (result != null && result.isNotEmpty) return result;
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<String> saveToDownloads({
@@ -273,9 +313,78 @@ class YtEngine {
     return _invoke<String>('pickCookiesFile');
   }
 
-  Future<T?> _invoke<T>(String method, [Map<String, dynamic>? args]) async {
+  // ---------------------------------------------------------------- terabox
+
+  /// Reads a TeraBox share link into its file list. Works with or without a
+  /// TeraBox cookie; the original file link is only present with a cookie.
+  Future<TeraboxShare> teraboxResolve(String url) async {
+    final raw = await _invoke<String>(
+      'teraboxResolve',
+      {'url': url},
+      const Duration(seconds: 75),
+    );
+    if (raw == null || raw.isEmpty) {
+      throw const TeraboxException('TeraBox tidak mengembalikan data untuk tautan ini.');
+    }
     try {
-      return await _channel.invokeMethod<T>(method, args);
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        throw const TeraboxException('Format data TeraBox tidak dikenali.');
+      }
+      final map = decoded.cast<String, dynamic>();
+      final rawFiles = (map['files'] as List?) ?? const [];
+      return TeraboxShare(
+        title: (map['title'] as String?) ?? 'Berbagi TeraBox',
+        hasCookie: map['hasCookie'] == true,
+        folderCount: (map['folderCount'] as num?)?.toInt() ?? 0,
+        files: rawFiles
+            .whereType<Map>()
+            .map((entry) => TeraboxFile.fromJson(entry.cast<String, dynamic>()))
+            .toList(),
+      );
+    } on TeraboxException {
+      rethrow;
+    } catch (_) {
+      throw const TeraboxException('Format data TeraBox tidak dikenali.');
+    }
+  }
+
+  Future<bool> teraboxHasCookie() async {
+    try {
+      final result = await _invoke<Map<Object?, Object?>>('teraboxCookieStatus');
+      return result?['hasCookie'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> saveTeraboxCookie(String content) async {
+    final result = await _invoke<Map<Object?, Object?>>(
+      'saveTeraboxCookie',
+      {'content': content},
+    );
+    return result?['hasCookie'] == true;
+  }
+
+  Future<bool> clearTeraboxCookie() async {
+    final result = await _invoke<Map<Object?, Object?>>('clearTeraboxCookie');
+    return result?['hasCookie'] == true;
+  }
+
+  Future<T?> _invoke<T>(
+    String method, [
+    Map<String, dynamic>? args,
+    Duration? timeout,
+  ]) async {
+    try {
+      final future = _channel.invokeMethod<T>(method, args);
+      if (timeout == null) return await future;
+      return await future.timeout(timeout);
+    } on TimeoutException {
+      throw EngineException(
+        'Server tidak menjawab tepat waktu. Periksa koneksi lalu coba lagi.',
+        code: 'TIMEOUT',
+      );
     } on PlatformException catch (error) {
       throw EngineException(
         error.message ?? 'Mesin unduhan gagal memproses permintaan.',

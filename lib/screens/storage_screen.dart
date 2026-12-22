@@ -90,12 +90,8 @@ class _StorageScreenState extends State<StorageScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [c.surface, c.surfaceAlt.withValues(alpha: c.isDark ? 0.6 : 0.9)],
-                  ),
-                  borderRadius: BorderRadius.circular(20),
+                  color: c.surface,
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: c.stroke),
                 ),
                 child: Column(

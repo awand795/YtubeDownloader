@@ -1,3 +1,5 @@
+import '../core/link_parser.dart';
+
 /// Parsed view of a single yt-dlp JSON dump (`--dump-single-json`).
 class VideoInfo {
   const VideoInfo({
@@ -11,6 +13,7 @@ class VideoInfo {
     required this.uploadedAt,
     required this.formats,
     required this.description,
+    this.extractor = '',
   });
 
   final String id;
@@ -23,6 +26,7 @@ class VideoInfo {
   final DateTime? uploadedAt;
   final List<MediaFormat> formats;
   final String description;
+  final String extractor;
 
   factory VideoInfo.fromJson(Map<String, dynamic> json) {
     final rawFormats = (json['formats'] as List?) ?? const [];
@@ -32,26 +36,77 @@ class VideoInfo {
         .where((f) => f.isUsable)
         .toList();
 
+    String pickUrl() {
+      final webpage = (json['webpage_url'] as String?) ?? '';
+      if (webpage.isNotEmpty) return webpage;
+      final original = (json['original_url'] as String?) ?? '';
+      if (original.isNotEmpty) return original;
+      return (json['url'] as String?) ?? '';
+    }
+
     return VideoInfo(
       id: (json['id'] as String?) ?? '',
       title: (json['title'] as String?)?.trim().isNotEmpty == true
           ? json['title'] as String
           : 'Video tanpa judul',
-      url: (json['webpage_url'] as String?) ?? '',
+      url: pickUrl(),
       uploader: (json['uploader'] as String?) ??
           (json['channel'] as String?) ??
+          (json['uploader_id'] as String?) ??
           'Tidak diketahui',
-      thumbnail: (json['thumbnail'] as String?) ?? '',
+      thumbnail: _pickThumbnail(json),
       duration: _parseDuration(json['duration']),
       viewCount: (json['view_count'] as num?)?.toInt(),
       uploadedAt: _parseDate(json['upload_date'] as String?),
       formats: formats,
       description: (json['description'] as String?) ?? '',
+      extractor: (json['extractor'] as String?) ??
+          (json['extractor_key'] as String?) ??
+          '',
     );
   }
 
   bool get hasVideo => formats.any((f) => f.hasVideo);
   bool get hasAudio => formats.any((f) => f.hasAudio);
+  bool get hasImage => formats.any((f) => f.isImage);
+
+  /// The service this video came from, matched from the yt-dlp extractor name
+  /// or the page URL.
+  LinkPlatform? get platform {
+    final key = extractor.toLowerCase();
+    if (key.contains('youtube') || key.contains('youtu')) {
+      return LinkPlatform.youtube;
+    }
+    if (key.contains('instagram')) return LinkPlatform.instagram;
+    if (key.contains('facebook')) return LinkPlatform.facebook;
+    if (key.contains('tiktok')) return LinkPlatform.tiktok;
+    if (key.contains('twitter')) return LinkPlatform.x;
+    if (key.contains('pinterest')) return LinkPlatform.pinterest;
+    if (key.contains('reddit')) return LinkPlatform.reddit;
+    if (key.contains('linkedin')) return LinkPlatform.linkedin;
+    if (key.contains('snapchat')) return LinkPlatform.snapchat;
+    if (key.contains('vimeo')) return LinkPlatform.vimeo;
+    if (key.contains('dailymotion')) return LinkPlatform.dailymotion;
+    if (key.contains('twitch')) return LinkPlatform.twitch;
+    if (key.contains('soundcloud')) return LinkPlatform.soundcloud;
+    if (key.contains('likee')) return LinkPlatform.likee;
+    if (key.contains('bilibili')) return LinkPlatform.bilibili;
+    if (key.contains('weibo')) return LinkPlatform.weibo;
+    if (key.contains('terabox')) return LinkPlatform.terabox;
+    final detected = detectLink(url);
+    return detected?.platform;
+  }
+
+  static String _pickThumbnail(Map<String, dynamic> json) {
+    final direct = (json['thumbnail'] as String?) ?? '';
+    if (direct.isNotEmpty) return direct;
+    final thumbs = json['thumbnails'];
+    if (thumbs is List && thumbs.isNotEmpty) {
+      final last = thumbs.whereType<Map>().last;
+      return (last['url'] as String?) ?? '';
+    }
+    return '';
+  }
 
   static Duration? _parseDuration(Object? value) {
     if (value is num) return Duration(seconds: value.round());
@@ -106,8 +161,11 @@ class MediaFormat {
     return MediaFormat(
       id: (json['format_id'] as String?) ?? '',
       ext: (json['ext'] as String?) ?? '',
-      vcodec: (json['vcodec'] as String?) ?? 'none',
-      acodec: (json['acodec'] as String?) ?? 'none',
+      // yt-dlp reports an unknown codec as null and a missing stream as the
+      // string "none". Keep the difference: null formats (LinkedIn,
+      // Pinterest, Facebook progressive, ...) are still downloadable files.
+      vcodec: (json['vcodec'] as String?) ?? '',
+      acodec: (json['acodec'] as String?) ?? '',
       height: (json['height'] as num?)?.toInt(),
       fps: (json['fps'] as num?)?.round(),
       bytes: (filesize != null && filesize > 0) ? filesize : null,
@@ -118,15 +176,41 @@ class MediaFormat {
     );
   }
 
-  bool get hasVideo => vcodec.isNotEmpty && vcodec != 'none';
-  bool get hasAudio => acodec.isNotEmpty && acodec != 'none';
+  static const imageExts = {
+    'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic',
+  };
 
-  /// Drops storyboard/manifest entries. Video entries must declare a height so
-  /// the quality picker can group them; audio entries only need a codec.
+  /// A still image entry (Pinterest image pin, photo slides) with no streams.
+  bool get isImage =>
+      imageExts.contains(ext.toLowerCase()) &&
+      (vcodec == 'none' || vcodec.isEmpty) &&
+      (acodec == 'none' || acodec.isEmpty);
+
+  /// TikTok marks its watermarked copies with "watermark" in the note/id.
+  bool get isWatermarked =>
+      note.toLowerCase().contains('watermark') ||
+      id.toLowerCase().contains('watermark');
+
+  /// An empty vcodec/acodec means yt-dlp did not inspect the file; treat that
+  /// as present, while an explicit "none" means that stream is missing.
+  bool get hasVideo => !isImage && vcodec != 'none';
+  bool get hasAudio => !isImage && acodec != 'none';
+
+  /// A single file that already carries both picture and sound.
+  bool get hasBoth => hasVideo && hasAudio;
+
+  /// Drops storyboard/manifest/watermarked entries and silent video pieces that
+  /// do not declare a resolution (their merged options come from the real
+  /// streams). Formats with unknown metadata and no height (LinkedIn etc.) stay.
   bool get isUsable {
     if (id.isEmpty) return false;
     if (protocol.startsWith('mhtml')) return false;
-    if (hasVideo) return (height ?? 0) > 0;
+    if (isWatermarked) return false;
+    if (isImage) return true;
+    if (hasVideo) {
+      if ((height ?? 0) > 0) return true;
+      return vcodec.isEmpty && acodec != 'none';
+    }
     return hasAudio;
   }
 
