@@ -162,7 +162,7 @@ class YtEngine {
     final raw = await _invoke<String>(
       'analyze',
       {'url': url, 'playlist': playlist},
-      const Duration(seconds: 100),
+      const Duration(seconds: 70),
     );
     if (raw == null || raw.isEmpty) {
       throw EngineException('Layanan tidak mengembalikan data untuk tautan ini.');
