@@ -14,6 +14,7 @@ class VideoInfo {
     required this.formats,
     required this.description,
     this.extractor = '',
+    this.directUrl,
   });
 
   final String id;
@@ -27,6 +28,11 @@ class VideoInfo {
   final List<MediaFormat> formats;
   final String description;
   final String extractor;
+
+  /// Direct media URL when the page URL itself cannot be handed to yt-dlp
+  /// (TikTok, resolved through tikwm). Downloads use this URL, while [url]
+  /// stays the page link so an expired link can be resolved again.
+  final String? directUrl;
 
   factory VideoInfo.fromJson(Map<String, dynamic> json) {
     final rawFormats = (json['formats'] as List?) ?? const [];
@@ -43,6 +49,8 @@ class VideoInfo {
       if (original.isNotEmpty) return original;
       return (json['url'] as String?) ?? '';
     }
+
+    final direct = (json['direct_url'] as String?)?.trim();
 
     return VideoInfo(
       id: (json['id'] as String?) ?? '',
@@ -63,6 +71,7 @@ class VideoInfo {
       extractor: (json['extractor'] as String?) ??
           (json['extractor_key'] as String?) ??
           '',
+      directUrl: (direct != null && direct.isNotEmpty) ? direct : null,
     );
   }
 

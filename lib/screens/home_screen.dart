@@ -12,6 +12,7 @@ import '../models/post_media.dart';
 import '../models/video_info.dart';
 import '../services/download_manager.dart';
 import '../services/engine.dart';
+import '../services/tiktok_resolver.dart';
 import '../widgets/active_download_panel.dart';
 import '../widgets/engine_badge.dart';
 import '../widgets/history_tile.dart';
@@ -270,8 +271,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // services may return a carousel/story/set playlist, so keep playlist
     // mode on for them.
     final wantPlaylist = platform != LinkPlatform.youtube;
-    Future<Map<String, dynamic>> readLink() =>
-        YtEngine.instance.analyze(link, playlist: wantPlaylist);
+    Future<Map<String, dynamic>> readLink() {
+      if (platform == LinkPlatform.tiktok) {
+        // The bundled yt-dlp lacks curl_cffi, so its TikTok extractor fails
+        // with "Unexpected response from webpage request". Resolve through
+        // tikwm instead, which returns the no-watermark MP4 directly.
+        return TikTokResolver.resolve(link);
+      }
+      return YtEngine.instance.analyze(link, playlist: wantPlaylist);
+    }
     try {
       Map<String, dynamic> json;
       try {
@@ -286,7 +294,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             lower.contains('unable to download webpage') ||
             lower.contains('403') ||
             lower.contains('forbidden');
-        if (!retriable || error.code == 'TIMEOUT') rethrow;
+        if (platform == LinkPlatform.tiktok || !retriable || error.code == 'TIMEOUT') rethrow;
         if (mounted) _toast('Memperbarui mesin yt-dlp…');
         try {
           await YtEngine.instance.update();

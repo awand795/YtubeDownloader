@@ -6,11 +6,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_settings.dart';
 import '../core/download_stats.dart';
+import '../core/link_parser.dart';
 import '../models/download_item.dart';
 import '../models/download_options.dart';
 import '../models/video_info.dart';
 import 'engine.dart';
 import 'terabox_service.dart';
+import 'tiktok_resolver.dart';
 
 /// Owns the download queue (one task at a time, the rest waits), pause/resume,
 /// and the persisted history list.
@@ -140,7 +142,7 @@ class DownloadManager extends ChangeNotifier {
   }) {
     return enqueue(
       DownloadJob(
-        url: info.url,
+        url: info.directUrl ?? info.url,
         title: info.title,
         uploader: info.uploader,
         thumbnail: info.thumbnail,
@@ -354,6 +356,7 @@ class DownloadManager extends ChangeNotifier {
       lower.contains('unable to extract') ||
       lower.contains('unable to download webpage') ||
       lower.contains('page needs to be reloaded') ||
+      lower.contains('unexpected response') ||
       lower.contains('requested format is not available');
 
   static bool _looksTransient(String lower) =>
@@ -531,6 +534,52 @@ class DownloadManager extends ChangeNotifier {
     final refreshUrl = job.refreshUrl;
     if (refreshUrl == null || refreshUrl.isEmpty) {
       throw EngineException('Tautan sumber tidak tersedia untuk diperbarui.', code: 'NO_SOURCE');
+    }
+    // TikTok pages cannot be read by the on-device yt-dlp build (no browser
+    // impersonation), so the media URL comes from the tikwm resolver again.
+    // The CDN links it returns carry an expiry, which is why this refresh
+    // exists in the first place.
+    final target = detectLink(refreshUrl);
+    if (target?.platform == LinkPlatform.tiktok) {
+      final info = VideoInfo.fromJson(
+        await TikTokResolver.resolve(refreshUrl),
+      );
+      final direct = info.directUrl;
+      if (direct == null || direct.isEmpty) {
+        throw EngineException(
+          'Postingan TikTok ini tidak punya video yang bisa diunduh lagi. '
+          'Batalkan lalu pilih ulang dari tautan.',
+          code: 'NO_MEDIA',
+        );
+      }
+      final options = buildDownloadOptions(info, job.option.kind);
+      DownloadOption? match;
+      for (final option in options) {
+        if (option.title == job.option.title) {
+          match = option;
+          break;
+        }
+      }
+      if (match == null && job.option.kind == DownloadKind.audioOnly) {
+        for (final option in options) {
+          if (option.container == job.option.container) {
+            match = option;
+            break;
+          }
+        }
+      }
+      final fresh = match;
+      if (fresh == null) {
+        throw EngineException(
+          'Format ${job.option.title} untuk tautan ini sudah tidak tersedia. '
+          'Batalkan lalu pilih ulang dari tautan.',
+          code: 'FORMAT_GONE',
+        );
+      }
+      job
+        ..option = fresh
+        ..url = direct;
+      return;
     }
     final playlistIndex = job.playlistIndex;
     final json = await YtEngine.instance.analyze(
