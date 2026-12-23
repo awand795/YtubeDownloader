@@ -11,14 +11,19 @@ class AppSettings extends ChangeNotifier {
   static const _themeKey = 'theme_mode_v1';
   static const _wifiKey = 'wifi_only_v1';
   static const _subtitlesKey = 'subtitles_v1';
+  static const _parallelKey = 'parallel_downloads_v1';
 
   ThemeMode _themeMode = ThemeMode.dark;
   bool _wifiOnly = false;
   bool _saveSubtitles = false;
+  int _parallelDownloads = 1;
 
   ThemeMode get themeMode => _themeMode;
   bool get wifiOnly => _wifiOnly;
   bool get saveSubtitles => _saveSubtitles;
+
+  /// How many downloads may run at the same time (1–3).
+  int get parallelDownloads => _parallelDownloads;
 
   Future<void> load() async {
     try {
@@ -30,6 +35,7 @@ class AppSettings extends ChangeNotifier {
       };
       _wifiOnly = prefs.getBool(_wifiKey) ?? false;
       _saveSubtitles = prefs.getBool(_subtitlesKey) ?? false;
+      _parallelDownloads = (prefs.getInt(_parallelKey) ?? 1).clamp(1, 3);
       notifyListeners();
     } catch (_) {
       // Preferences unavailable: keep the defaults.
@@ -61,11 +67,21 @@ class AppSettings extends ChangeNotifier {
     await _put(_subtitlesKey, value);
   }
 
+  Future<void> setParallelDownloads(int value) async {
+    final next = value.clamp(1, 3);
+    if (next == _parallelDownloads) return;
+    _parallelDownloads = next;
+    notifyListeners();
+    await _put(_parallelKey, next);
+  }
+
   Future<void> _put(String key, Object value) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (value is bool) {
         await prefs.setBool(key, value);
+      } else if (value is int) {
+        await prefs.setInt(key, value);
       } else {
         await prefs.setString(key, value.toString());
       }

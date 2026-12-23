@@ -1,3 +1,5 @@
+import 'download_item.dart';
+import 'photo_media.dart';
 import 'video_info.dart';
 
 /// One downloadable entry inside a multi-item post (carousel, story highlight,
@@ -23,6 +25,7 @@ class PostCollection {
     required this.description,
     required this.entries,
     required this.skipped,
+    this.photos = const [],
   });
 
   final String url;
@@ -33,8 +36,37 @@ class PostCollection {
   final String description;
   final List<PostEntry> entries;
 
-  /// Slides that had no downloadable media (e.g. photo-only carousel slides).
+  /// Slides that had no downloadable media (e.g. unavailable slides).
   final int skipped;
+
+  /// Still-image slides resolved separately (Instagram carousel photos).
+  final List<PhotoSlide> photos;
+
+  PostCollection withPhotos(List<PhotoSlide> slides) => PostCollection(
+        url: url,
+        id: id,
+        title: title,
+        uploader: uploader,
+        thumbnail: thumbnail,
+        description: description,
+        entries: entries,
+        skipped: skipped,
+        photos: slides,
+      );
+
+  /// Jobs for the selected photo slides.
+  List<DownloadJob> photoJobs(Set<int> selected) => [
+        for (final photo in photos)
+          if (selected.contains(photo.index))
+            buildPhotoJob(
+              title: title,
+              uploader: uploader,
+              thumbnail: thumbnail.isNotEmpty ? thumbnail : photo.url,
+              photo: photo,
+              total: photos.length,
+              id: id,
+            ),
+      ];
 
   factory PostCollection.fromJson(String pageUrl, Map<String, dynamic> json) {
     final rawEntries = (json['entries'] as List?) ?? const [];

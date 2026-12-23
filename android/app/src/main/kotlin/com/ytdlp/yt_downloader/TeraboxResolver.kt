@@ -53,7 +53,7 @@ object TeraboxResolver {
         if (jar["ndus"].orEmpty().isEmpty()) return false
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(PREF_COOKIE, serializeCookies(jar))
+            .putString(PREF_COOKIE, SecretStore.encrypt(serializeCookies(jar)))
             .remove(PREF_LEGACY_COOKIE)
             .apply()
         return true
@@ -71,7 +71,7 @@ object TeraboxResolver {
     private fun storedCookieRaw(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val stored = prefs.getString(PREF_COOKIE, null)
-        if (!stored.isNullOrBlank()) return stored
+        if (!stored.isNullOrBlank()) return SecretStore.decrypt(stored)
         return prefs.getString(PREF_LEGACY_COOKIE, null).orEmpty()
     }
 

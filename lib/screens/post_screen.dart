@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../models/download_item.dart';
 import '../models/download_options.dart';
+import '../models/photo_media.dart';
 import '../models/post_media.dart';
 import '../models/video_info.dart';
 import '../services/download_manager.dart';
@@ -24,6 +25,7 @@ class PostScreen extends StatefulWidget {
 
 class _PostScreenState extends State<PostScreen> {
   late final Set<int> _selected;
+  late final Set<int> _selectedPhotos;
   _PostMode _mode = _PostMode.video;
   bool _queued = false;
 
@@ -33,6 +35,7 @@ class _PostScreenState extends State<PostScreen> {
   void initState() {
     super.initState();
     _selected = widget.collection.entries.map((entry) => entry.index).toSet();
+    _selectedPhotos = widget.collection.photos.map((photo) => photo.index).toSet();
   }
 
   @override
@@ -45,7 +48,9 @@ class _PostScreenState extends State<PostScreen> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
         ),
       ),
-      bottomNavigationBar: collection.entries.isEmpty ? null : _buildBottomBar(),
+      bottomNavigationBar: collection.entries.isEmpty && collection.photos.isEmpty
+          ? null
+          : _buildBottomBar(),
       body: SafeArea(
         top: false,
         child: ListView(
@@ -64,6 +69,11 @@ class _PostScreenState extends State<PostScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: _buildEntryTile(entry),
+              ),
+            for (final photo in collection.photos)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _buildPhotoTile(photo),
               ),
           ],
         ),
@@ -115,8 +125,8 @@ class _PostScreenState extends State<PostScreen> {
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(color: c.accent.withValues(alpha: 0.35)),
                   ),
-                  child: Text(
-                    '$count item',
+                  child:                 Text(
+                  '${count + collection.photos.length} item',
                     style: TextStyle(
                       fontSize: 9.5,
                       fontWeight: FontWeight.w700,
@@ -146,8 +156,7 @@ class _PostScreenState extends State<PostScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '${widget.collection.skipped} slide dilewati karena hanya berisi foto '
-              'atau tidak tersedia untuk diunduh.',
+              '${widget.collection.skipped} slide dilewati karena media tidak tersedia untuk diunduh.',
               style: TextStyle(fontSize: 11, height: 1.4, color: c.muted),
             ),
           ),
@@ -247,6 +256,74 @@ class _PostScreenState extends State<PostScreen> {
     );
   }
 
+  Widget _buildPhotoTile(PhotoSlide photo) {
+    final checked = _selectedPhotos.contains(photo.index);
+    final meta = <String>[
+      'Foto ${photo.ext.toUpperCase()}',
+      if ((photo.width ?? 0) > 0 && (photo.height ?? 0) > 0)
+        '${photo.width}×${photo.height}',
+    ];
+    return Material(
+      color: c.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => setState(() {
+          if (checked) {
+            _selectedPhotos.remove(photo.index);
+          } else {
+            _selectedPhotos.add(photo.index);
+          }
+        }),
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: checked ? c.accent.withValues(alpha: 0.5) : c.stroke,
+            ),
+          ),
+          child: Row(
+            children: [
+              RemoteThumb(url: photo.url, width: 78, height: 64, radius: 9),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Foto ${photo.index}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      meta.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: c.faint),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                checked ? Icons.check_circle_rounded : Icons.circle_outlined,
+                size: 20,
+                color: checked ? c.accent : c.faint,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   String _entryLabel(VideoInfo info) {
     final video = buildDownloadOptions(info, DownloadKind.videoAudio);
     if (video.isNotEmpty) return 'Video · ${video.first.title}';
@@ -308,6 +385,7 @@ class _PostScreenState extends State<PostScreen> {
         ),
       );
     }
+    jobs.addAll(collection.photoJobs(_selectedPhotos));
     if (jobs.isEmpty) {
       _toast('Tidak ada item terpilih yang bisa diunduh.');
       return;
@@ -335,8 +413,9 @@ class _PostScreenState extends State<PostScreen> {
 
   Widget _buildBottomBar() {
     final entries = widget.collection.entries;
-    final total = _selected.length;
-    final allSelected = total == entries.length;
+    final photos = widget.collection.photos;
+    final total = _selected.length + _selectedPhotos.length;
+    final allSelected = total == entries.length + photos.length;
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
@@ -360,10 +439,14 @@ class _PostScreenState extends State<PostScreen> {
                     onPressed: () => setState(() {
                       if (allSelected) {
                         _selected.clear();
+                        _selectedPhotos.clear();
                       } else {
                         _selected
                           ..clear()
                           ..addAll(entries.map((entry) => entry.index));
+                        _selectedPhotos
+                          ..clear()
+                          ..addAll(photos.map((photo) => photo.index));
                       }
                     }),
                     child: Text(allSelected ? 'Kosongkan' : 'Pilih semua'),

@@ -110,6 +110,13 @@ class QueuePanel extends StatelessWidget {
                       onPressed: () => manager.resume(task),
                       child: Text(task.error != null ? 'Coba lagi' : 'Lanjut'),
                     ),
+                  if (task.isPaused && manager.isCapturedTask(task))
+                    IconButton(
+                      onPressed: () => manager.refreshCapturedInBrowser(task),
+                      icon: Icon(Icons.refresh_rounded, size: 17, color: c.accent),
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Segarkan tautan dari browser',
+                    ),
                   IconButton(
                     onPressed: () => manager.cancelTask(task),
                     icon: Icon(Icons.close_rounded, size: 16, color: c.muted),

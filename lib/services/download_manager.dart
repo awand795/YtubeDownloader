@@ -30,15 +30,22 @@ class DownloadManager extends ChangeNotifier {
   /// URL + chosen format per task id, needed to resume a paused download.
   final Map<String, DownloadJob> _jobs = {};
 
-  DownloadTask? _active;
+  /// Tasks that were started and are still shown (running or finished until
+  /// dismissed). The id keys let several downloads run at the same time.
+  final Map<String, DownloadTask> _active = {};
   List<HistoryItem> _history = const [];
   StreamSubscription<EngineProgress>? _subscription;
+  StreamSubscription<Map<String, dynamic>>? _browserSubscription;
   Timer? _wifiTimer;
   bool _loaded = false;
   bool _pumping = false;
+  bool _pumpRequested = false;
   int _sequence = 0;
 
-  DownloadTask? get active => _active;
+  /// First active task, kept for screens that show one primary download.
+  DownloadTask? get active => _active.isEmpty ? null : _active.values.first;
+
+  List<DownloadTask> get activeTasks => List.unmodifiable(_active.values);
   List<DownloadTask> get waiting => List.unmodifiable(_waiting);
   List<DownloadTask> get pausedTasks => List.unmodifiable(_paused);
 
@@ -47,7 +54,7 @@ class DownloadManager extends ChangeNotifier {
 
   List<HistoryItem> get history => _history;
 
-  bool get isBusy => _active != null && !_active!.isFinished;
+  bool get isBusy => _active.values.any((task) => !task.isFinished);
   bool get hasWork => isBusy || _waiting.isNotEmpty || _paused.isNotEmpty;
   int get pendingCount => _waiting.length + _paused.length;
   bool get isWaitingForWifi =>
@@ -57,6 +64,7 @@ class DownloadManager extends ChangeNotifier {
     if (_loaded) return;
     _loaded = true;
     _subscription ??= YtEngine.instance.progress.listen(_onProgress);
+    _browserSubscription ??= YtEngine.instance.browserCaptures.listen(_onBrowserCapture);
 
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_historyKey);
@@ -102,8 +110,8 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void _onProgress(EngineProgress event) {
-    final task = _active;
-    if (task == null || task.id != event.taskId) return;
+    final task = _active[event.taskId];
+    if (task == null) return;
     if (task.status == TaskStatus.paused || task.isFinished) return;
 
     if (task.merge && event.fraction + 0.05 < task.fraction && task.phase == 1) {
@@ -195,20 +203,27 @@ class DownloadManager extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  /// Runs queued tasks one after another. Never leaves a timer running when the
-  /// queue is empty, so an idle app does no background work.
+  /// Starts queued tasks while fewer than the configured limit are running.
+  /// Never leaves a timer running when the queue is empty, so an idle app does
+  /// no background work.
   Future<void> _pump() async {
-    if (_pumping) return;
+    if (_pumping) {
+      _pumpRequested = true;
+      return;
+    }
     _pumping = true;
     try {
       while (true) {
-        if (_active != null && !_active!.isFinished) return;
+        _pumpRequested = false;
+        final limit = AppSettings.instance.parallelDownloads.clamp(1, 3);
+        final running = _active.values
+            .where((task) => !task.isFinished && task.status != TaskStatus.paused)
+            .length;
+        if (running >= limit) return;
         if (_waiting.isEmpty) {
           _stopWifiWatcher();
           return;
         }
-        if (_active?.isFinished == true) _active = null;
-
         if (AppSettings.instance.wifiOnly && await _shouldWaitForWifi()) {
           final head = _waiting.first;
           if (head.status != TaskStatus.waitingWifi) {
@@ -221,25 +236,28 @@ class DownloadManager extends ChangeNotifier {
 
         final task = _waiting.removeAt(0);
         if (task.status == TaskStatus.waitingWifi) task.status = TaskStatus.queued;
-        _active = task;
+        _active[task.id] = task;
         notifyListeners();
-        await _run(task);
-
-        if (_active != task) {
-          // Paused, cancelled or replaced while running: continue with the rest.
-          continue;
-        }
-        if (task.status == TaskStatus.done && _waiting.isNotEmpty) {
-          _active = null;
-          continue;
-        }
-        // A finished or failed task stays on screen until it is dismissed.
-        return;
+        unawaited(_runAndContinue(task));
       }
     } finally {
       _pumping = false;
+      if (_pumpRequested && _waiting.isNotEmpty) unawaited(_pump());
     }
   }
+
+  /// Fills the freed slot as soon as one of the parallel downloads ends.
+  Future<void> _runAndContinue(DownloadTask task) async {
+    await _run(task);
+    if (!_pumping) {
+      unawaited(_pump());
+    } else {
+      _pumpRequested = true;
+    }
+  }
+
+  /// Lets the settings screen release waiting tasks after a limit change.
+  Future<void> pumpQueue() => _pump();
 
   /// True when "Wi-Fi only" should hold the queue back: mobile data or no
   /// connection at all.
@@ -255,7 +273,10 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> _run(DownloadTask task) async {
     final job = _jobs[task.id];
-    if (job == null) return;
+    if (job == null) {
+      _active.remove(task.id);
+      return;
+    }
 
     task
       ..status = TaskStatus.preparing
@@ -308,22 +329,37 @@ class DownloadManager extends ChangeNotifier {
       ];
       _jobs.remove(task.id);
       await _persist();
+      unawaited(
+        YtEngine.instance.notifyDownloadResult(
+          taskId: task.id,
+          title: job.title,
+          success: true,
+          locator: locator,
+          mime: job.option.mime,
+        ),
+      );
     } on EngineException catch (error) {
       if (task.status == TaskStatus.paused) return;
       if (error.code == 'PAUSED') {
         // Paused from the notification while the app was in the background.
         task.status = TaskStatus.paused;
+        _active.remove(task.id);
         if (!_paused.contains(task)) _paused.add(task);
-        if (identical(_active, task)) _active = null;
         await _persistPending();
         notifyListeners();
         return;
       }
-      if (task.status == TaskStatus.canceled || error.isCancelled) {
+      final lowerMessage = error.message.toLowerCase();
+      final cancelled = error.isCancelled ||
+          task.status == TaskStatus.canceled ||
+          lowerMessage.contains('canceled') ||
+          lowerMessage.contains('cancelled');
+      if (cancelled) {
         task
           ..status = TaskStatus.canceled
           ..error = null;
         _jobs.remove(task.id);
+        _active.remove(task.id);
       } else {
         // Keep the job and its partial file. The task waits in the queue with
         // its error; tapping "Coba lagi" refreshes the link and continues
@@ -331,8 +367,17 @@ class DownloadManager extends ChangeNotifier {
         task
           ..error = _friendlyError(error)
           ..status = TaskStatus.paused;
-        if (identical(_active, task)) _active = null;
+        _active.remove(task.id);
         if (!_paused.contains(task)) _paused.add(task);
+        await _persistPending();
+        unawaited(
+          YtEngine.instance.notifyDownloadResult(
+            taskId: task.id,
+            title: job.title,
+            success: false,
+            error: task.error,
+          ),
+        );
       }
       await _persistPending();
     } catch (error) {
@@ -340,9 +385,17 @@ class DownloadManager extends ChangeNotifier {
       task
         ..error = error.toString()
         ..status = TaskStatus.paused;
-      if (identical(_active, task)) _active = null;
+      _active.remove(task.id);
       if (!_paused.contains(task)) _paused.add(task);
       await _persistPending();
+      unawaited(
+        YtEngine.instance.notifyDownloadResult(
+          taskId: task.id,
+          title: job.title,
+          success: false,
+          error: task.error,
+        ),
+      );
     }
     notifyListeners();
   }
@@ -382,7 +435,10 @@ class DownloadManager extends ChangeNotifier {
       if (task.status == TaskStatus.canceled) {
         throw EngineException('Unduhan dibatalkan', code: 'CANCELLED');
       }
-      final args = [...job.option.args, ..._sidecarArgs(job.option)];
+      final args = [
+        ...job.option.args,
+        if (!job.captured) ..._sidecarArgs(job.option),
+      ];
       try {
         return await YtEngine.instance.download(
           url: job.url,
@@ -483,6 +539,15 @@ class DownloadManager extends ChangeNotifier {
   /// partial file. TeraBox shares are re-read for a new signed dlink; yt-dlp
   /// links are analysed again so the format selector uses fresh streams.
   Future<void> _refreshJob(DownloadJob job) async {
+    if (job.captured) {
+      // Browser links are refreshed by capturing the media again from its
+      // source page; the queue panel opens the browser for this task.
+      throw EngineException(
+        'Tautan unduhan kedaluwarsa. Tekan tombol segarkan tautan untuk menangkap '
+        'ulang dari browser, lalu unduhan lanjut dari bagian terakhir.',
+        code: 'NEED_RECAPTURE',
+      );
+    }
     if (job.isTerabox) {
       final shareUrl = job.refreshUrl;
       if (shareUrl == null || shareUrl.isEmpty) {
@@ -707,22 +772,33 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  /// Pauses the running download. The partial file is kept, so resuming
+  /// Pauses one running download. The partial file is kept, so resuming
   /// continues where it stopped instead of starting over.
-  Future<void> pause() async {
-    final task = _active;
-    if (task == null || task.isFinished || task.status == TaskStatus.paused) return;
+  Future<void> pauseTask(DownloadTask task) async {
+    if (!_active.containsKey(task.id) || task.isFinished || task.status == TaskStatus.paused) {
+      return;
+    }
     task
       ..status = TaskStatus.paused
       ..error = null;
+    _active.remove(task.id);
     if (!_paused.contains(task)) _paused.add(task);
-    _active = null;
     notifyListeners();
     await _persistPending();
     try {
       await YtEngine.instance.cancel(task.id);
     } catch (_) {}
     unawaited(_pump());
+  }
+
+  /// Pauses the first running download (kept for single-task callers).
+  Future<void> pause() async {
+    for (final task in _active.values.toList()) {
+      if (!task.isFinished && task.status != TaskStatus.paused) {
+        await pauseTask(task);
+        return;
+      }
+    }
   }
 
   Future<void> resume(DownloadTask task) async {
@@ -738,8 +814,18 @@ class DownloadManager extends ChangeNotifier {
 
   /// Cancels a queued, paused or running task.
   Future<void> cancelTask(DownloadTask task) async {
-    if (identical(task, _active)) {
-      await cancel();
+    if (_active.containsKey(task.id)) {
+      task
+        ..status = TaskStatus.canceled
+        ..error = null;
+      _jobs.remove(task.id);
+      _active.remove(task.id);
+      notifyListeners();
+      await _persistPending();
+      try {
+        await YtEngine.instance.cancel(task.id);
+      } catch (_) {}
+      unawaited(_pump());
       return;
     }
     if (_paused.remove(task) || _waiting.remove(task)) {
@@ -751,27 +837,26 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// Cancels the first running task (kept for single-task callers).
   Future<void> cancel() async {
-    final task = _active;
-    if (task == null || task.isFinished) return;
-    task
-      ..status = TaskStatus.canceled
-      ..error = null;
-    _jobs.remove(task.id);
-    _active = null;
-    notifyListeners();
-    await _persistPending();
-    try {
-      await YtEngine.instance.cancel(task.id);
-    } catch (_) {}
-    unawaited(_pump());
+    for (final task in _active.values.toList()) {
+      if (!task.isFinished) {
+        await cancelTask(task);
+        return;
+      }
+    }
   }
 
-  /// Clears a finished card from the screen and continues the queue.
-  void dismissActive() {
-    if (_active == null) return;
-    if (!_active!.isFinished) return;
-    _active = null;
+  /// Clears one finished card from the screen and continues the queue. Without
+  /// [task] every finished card is cleared.
+  void dismissActive([DownloadTask? task]) {
+    if (task != null) {
+      if (_active[task.id]?.isFinished != true) return;
+      _active.remove(task.id);
+    } else {
+      if (!_active.values.any((entry) => entry.isFinished)) return;
+      _active.removeWhere((_, entry) => entry.isFinished);
+    }
     notifyListeners();
     unawaited(_pump());
   }
@@ -840,7 +925,7 @@ class DownloadManager extends ChangeNotifier {
     final tasks = <DownloadTask>[
       ..._paused,
       ..._waiting,
-      if (_active != null && !_active!.isFinished) _active!,
+      ..._active.values.where((task) => !task.isFinished),
     ];
     final seen = <String>{};
     final entries = <Map<String, dynamic>>[];
@@ -875,10 +960,301 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  // ------------------------------------------------------ browser captures
+
+  /// True when the task came from the built-in browser.
+  bool isCapturedTask(DownloadTask task) => _jobs[task.id]?.captured == true;
+
+  void _onBrowserCapture(Map<String, dynamic> data) {
+    unawaited(_handleBrowserCapture(data));
+  }
+
+  Future<void> _handleBrowserCapture(Map<String, dynamic> data) async {
+    final url = (data['url'] as String?)?.trim() ?? '';
+    if (url.isEmpty) return;
+    final refreshTaskId = (data['refreshTaskId'] as String?)?.trim() ?? '';
+    if (refreshTaskId.isNotEmpty) {
+      await _applyFreshLink(refreshTaskId, data);
+      return;
+    }
+
+    final duplicate = _jobs.entries.any((entry) {
+      if (!entry.value.captured || entry.value.url != url) return false;
+      final id = entry.key;
+      return _active.containsKey(id) ||
+          _waiting.any((task) => task.id == id) ||
+          _paused.any((task) => task.id == id);
+    });
+    if (duplicate) return;
+
+    final fileName = _safeName((data['fileName'] as String?) ?? '');
+    final mime = _cleanMime(data['mime'] as String?);
+    var ext = _extensionOf(fileName);
+    if (ext.isEmpty) ext = _extensionOf(Uri.tryParse(url)?.path ?? '');
+    if (ext.isEmpty) ext = _extFromMime(mime);
+    if (ext.isEmpty) ext = 'bin';
+    final size = (data['size'] as num?)?.toInt() ?? 0;
+    final pageUrl = (data['pageUrl'] as String?)?.trim() ?? '';
+    final headers = _headersFrom(data['headers']);
+    final host = Uri.tryParse(url)?.host ?? '';
+    final hash = _shortHash(url);
+    final manifest = ext == 'm3u8' || ext == 'mpd';
+
+    final args = <String>['--no-playlist', ..._headerArgs(headers)];
+
+    final String template;
+    final String outputExt;
+    final String outputMime;
+    final DownloadKind kind;
+    final String label;
+    final String subtitle;
+    if (manifest) {
+      args.addAll(['--remux-video', 'mp4']);
+      kind = DownloadKind.videoAudio;
+      outputExt = 'mp4';
+      outputMime = 'video/mp4';
+      label = 'Stream video';
+      subtitle = '${ext.toUpperCase()} → MP4 · dari browser';
+      template = '${_templateBase(fileName)} [$hash].%(ext)s';
+    } else {
+      outputExt = ext;
+      outputMime = mime.isNotEmpty ? mime : _mimeFromExt(ext);
+      if (outputMime.startsWith('video/')) {
+        kind = DownloadKind.videoAudio;
+        label = 'Video asli';
+      } else if (outputMime.startsWith('audio/')) {
+        kind = DownloadKind.audioOnly;
+        label = 'Audio asli';
+      } else {
+        kind = DownloadKind.file;
+        label = 'Berkas asli';
+      }
+      subtitle = '${outputExt.toUpperCase()} · dari browser';
+      final base = fileName.toLowerCase().endsWith('.$outputExt')
+          ? fileName.substring(0, fileName.length - outputExt.length - 1)
+          : fileName;
+      template = '${_templateBase(base.isEmpty ? 'berkas' : base)} [$hash].$outputExt';
+    }
+
+    final option = DownloadOption(
+      kind: kind,
+      title: label,
+      subtitle: subtitle,
+      badge: 'Browser',
+      container: outputExt.toUpperCase(),
+      args: args,
+      ext: outputExt,
+      mime: outputMime,
+      bytes: size > 0 ? size : null,
+      merge: false,
+    );
+    await enqueue(
+      DownloadJob(
+        url: url,
+        title: fileName,
+        uploader: host.isEmpty ? 'Browser' : host,
+        thumbnail: '',
+        duration: null,
+        option: option,
+        outputTemplate: template,
+        refreshUrl: pageUrl.isNotEmpty ? pageUrl : url,
+        captured: true,
+      ),
+    );
+  }
+
+  /// Replaces the URL of a failed browser download with the newly captured
+  /// link and resumes it. The output template stays the same, so yt-dlp
+  /// continues from the existing `.part` file.
+  Future<void> _applyFreshLink(String taskId, Map<String, dynamic> data) async {
+    final job = _jobs[taskId];
+    final url = (data['url'] as String?)?.trim() ?? '';
+    if (job == null || !job.captured || url.isEmpty) return;
+    final headers = _headersFrom(data['headers']);
+    final size = (data['size'] as num?)?.toInt() ?? 0;
+    final args = <String>['--no-playlist', ..._headerArgs(headers)];
+    if (job.option.ext == 'mp4' &&
+        (job.option.subtitle.contains('→ MP4') || (data['mime'] as String? ?? '').contains('mpegurl'))) {
+      args.addAll(['--remux-video', 'mp4']);
+    }
+    job
+      ..url = url
+      ..option = job.option.copyWith(
+        args: args,
+        bytes: size > 0 ? size : job.option.bytes,
+      );
+
+    DownloadTask? task;
+    for (final entry in _paused) {
+      if (entry.id == taskId) {
+        task = entry;
+        break;
+      }
+    }
+    if (task == null) {
+      for (final entry in _waiting) {
+        if (entry.id == taskId) {
+          task = entry;
+          break;
+        }
+      }
+    }
+    if (task == null) {
+      for (final entry in _active.values) {
+        if (entry.id == taskId) {
+          task = entry;
+          break;
+        }
+      }
+    }
+    final target = task;
+    if (target == null) return;
+    _paused.remove(target);
+    _waiting.remove(target);
+    _active.remove(taskId);
+    target
+      ..status = TaskStatus.queued
+      ..error = null;
+    _waiting.insert(0, target);
+    notifyListeners();
+    await _persistPending();
+    unawaited(_pump());
+  }
+
+  /// Opens the browser on the source page to capture a fresh link for [task].
+  Future<void> refreshCapturedInBrowser(DownloadTask task) async {
+    final job = _jobs[task.id];
+    if (job == null || !job.captured) return;
+    final page = (job.refreshUrl ?? '').trim();
+    final url = page.isNotEmpty ? page : job.url;
+    try {
+      await YtEngine.instance.openBrowser(
+        url: url,
+        refreshTaskId: task.id,
+        refreshTitle: task.title,
+      );
+    } catch (_) {
+      // The caller's UI stays unchanged when the browser cannot open.
+    }
+  }
+
+  static String _cleanMime(String? raw) {
+    final mime = (raw ?? '').split(';').first.trim().toLowerCase();
+    if (mime.isEmpty || mime == '*/*' || mime == 'application/octet-stream') return '';
+    return mime;
+  }
+
+  static List<String> _headerArgs(Map<String, String> headers) {
+    final args = <String>[];
+    headers.forEach((key, value) {
+      if (key.toLowerCase() == 'user-agent') {
+        args.addAll(['--user-agent', value]);
+      } else {
+        args.addAll(['--add-header', '$key: $value']);
+      }
+    });
+    return args;
+  }
+
+  static Map<String, String> _headersFrom(Object? raw) {
+    final headers = <String, String>{};
+    if (raw is Map) {
+      raw.forEach((key, value) {
+        if (key == null || value == null) return;
+        final name = key.toString().trim();
+        final text = value.toString().replaceAll(RegExp(r'[\r\n]'), ' ').trim();
+        if (name.isEmpty || text.isEmpty) return;
+        headers[name] = text;
+      });
+    }
+    return headers;
+  }
+
+  static String _safeName(String raw) {
+    var name = raw
+        .replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]'), '_')
+        .trim()
+        .replaceAll(RegExp(r'^\.+|\.+$'), '');
+    if (name.isEmpty) name = 'berkas';
+    if (name.length > 110) {
+      final dot = name.lastIndexOf('.');
+      name = dot > 0 && name.length - dot <= 9
+          ? '${name.substring(0, 110 - (name.length - dot))}${name.substring(dot)}'
+          : name.substring(0, 110);
+    }
+    return name;
+  }
+
+  static String _extensionOf(String value) {
+    final clean = value.split('?').first.split('#').first;
+    final name = clean.split(RegExp(r'[\\/]')).last;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot >= name.length - 1) return '';
+    final ext = name.substring(dot + 1).toLowerCase();
+    if (ext.isEmpty || ext.length > 6 || !RegExp(r'^[a-z0-9]+$').hasMatch(ext)) return '';
+    return ext == 'jpeg' ? 'jpg' : ext;
+  }
+
+  static const _mimeByExt = <String, String>{
+    'mp4': 'video/mp4',
+    'm4v': 'video/mp4',
+    'webm': 'video/webm',
+    'mkv': 'video/x-matroska',
+    'mov': 'video/quicktime',
+    'avi': 'video/x-msvideo',
+    '3gp': 'video/3gpp',
+    'flv': 'video/x-flv',
+    'mp3': 'audio/mpeg',
+    'm4a': 'audio/mp4',
+    'aac': 'audio/aac',
+    'flac': 'audio/flac',
+    'wav': 'audio/wav',
+    'ogg': 'audio/ogg',
+    'opus': 'audio/ogg',
+    'zip': 'application/zip',
+    'rar': 'application/x-rar-compressed',
+    '7z': 'application/x-7z-compressed',
+    'apk': 'application/vnd.android.package-archive',
+    'pdf': 'application/pdf',
+    'epub': 'application/epub+zip',
+    'jpg': 'image/jpeg',
+    'png': 'image/png',
+    'webp': 'image/webp',
+    'gif': 'image/gif',
+  };
+
+  static String _mimeFromExt(String ext) => _mimeByExt[ext] ?? '*/*';
+
+  static String _extFromMime(String mime) {
+    for (final entry in _mimeByExt.entries) {
+      if (entry.value == mime) return entry.key;
+    }
+    return '';
+  }
+
+  static String _templateBase(String raw) {
+    var text = raw
+        .replaceAll('%', '%%')
+        .replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (text.length > 80) text = text.substring(0, 80).trim();
+    return text.isEmpty ? 'berkas' : text;
+  }
+
+  static String _shortHash(String value) {
+    var hash = 0;
+    for (final code in value.codeUnits) {
+      hash = (hash * 31 + code) & 0x7fffffff;
+    }
+    return hash.toRadixString(36).padLeft(5, '0');
+  }
+
   @override
   void dispose() {
     _stopWifiWatcher();
     _subscription?.cancel();
+    _browserSubscription?.cancel();
     super.dispose();
   }
 }

@@ -24,8 +24,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _cookiesExists = false;
   int _cookiesSize = 0;
   bool _cookiesBusy = false;
+  bool _cookiesTesting = false;
   bool _teraboxCookie = false;
   bool _teraboxBusy = false;
+  bool _destinationCustom = false;
+  String _destinationLabel = 'Download / YtubeDownloader';
+  bool _folderBusy = false;
 
   AppPalette get c => AppPalette.of(context);
 
@@ -54,6 +58,83 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     }
     await _reloadCookies();
+    await _reloadDestination();
+  }
+
+  Future<void> _reloadDestination() async {
+    try {
+      final info = await YtEngine.instance.destinationFolder();
+      if (!mounted) return;
+      setState(() {
+        _destinationCustom = info['custom'] == true;
+        _destinationLabel =
+            (info['label'] as String?)?.trim().isNotEmpty == true
+                ? info['label'] as String
+                : 'Download / YtubeDownloader';
+      });
+    } catch (_) {
+      // Keep the default label when the backend is not ready yet.
+    }
+  }
+
+  Future<void> _pickDestinationFolder() async {
+    setState(() => _folderBusy = true);
+    try {
+      final info = await YtEngine.instance.pickDownloadFolder();
+      if (info != null) {
+        await _reloadDestination();
+        _toast('Folder tujuan disimpan');
+      }
+    } catch (error) {
+      _toast('Gagal memilih folder: $error');
+    } finally {
+      if (mounted) setState(() => _folderBusy = false);
+    }
+  }
+
+  Future<void> _resetDestinationFolder() async {
+    setState(() => _folderBusy = true);
+    try {
+      await YtEngine.instance.resetDownloadFolder();
+      await _reloadDestination();
+      _toast('Folder tujuan kembali ke bawaan');
+    } catch (error) {
+      _toast('Gagal mengatur ulang: $error');
+    } finally {
+      if (mounted) setState(() => _folderBusy = false);
+    }
+  }
+
+  Future<void> _testCookies() async {
+    setState(() => _cookiesTesting = true);
+    try {
+      final result = await YtEngine.instance.testCookies();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Hasil uji cookies'),
+          content: SingleChildScrollView(
+            child: SelectableText(
+              (result['message'] as String?)?.trim().isNotEmpty == true
+                  ? result['message'] as String
+                  : (result['valid'] == true ? 'Cookies valid.' : 'Cookies tidak valid.'),
+              style: TextStyle(fontSize: 12.5, height: 1.5, color: c.text),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      _toast('Gagal menguji cookies: $error');
+    } finally {
+      if (mounted) setState(() => _cookiesTesting = false);
+    }
   }
 
   Future<void> _reloadCookies() async {
@@ -146,6 +227,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
           icon: Icons.download_for_offline_outlined,
           title: 'Unduhan',
           children: [
+            Text(
+              'Unduhan bersamaan',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Berapa berkas yang boleh diunduh pada waktu yang sama (1–3).',
+              style: TextStyle(fontSize: 10.5, height: 1.4, color: c.faint),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                for (final count in const [1, 2, 3]) ...[
+                  if (count > 1) const SizedBox(width: 8),
+                  Expanded(
+                    child: _ParallelChoice(
+                      label: count == 1 ? '1 berkas' : '$count berkas',
+                      selected: settings.parallelDownloads == count,
+                      onTap: () async {
+                        await settings.setParallelDownloads(count);
+                        await DownloadManager.instance.pumpQueue();
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Folder tujuan',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _destinationCustom
+                            ? _destinationLabel
+                            : 'Bawaan: $_destinationLabel',
+                        style: TextStyle(fontSize: 10.5, height: 1.4, color: c.faint),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_destinationCustom)
+                  IconButton(
+                    onPressed: _folderBusy ? null : _resetDestinationFolder,
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    color: c.muted,
+                    tooltip: 'Kembali ke folder bawaan',
+                  ),
+                const SizedBox(width: 4),
+                OutlinedButton.icon(
+                  onPressed: _folderBusy ? null : _pickDestinationFolder,
+                  icon: _folderBusy
+                      ? SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                        )
+                      : const Icon(Icons.folder_open_rounded, size: 16),
+                  label: const Text('Pilih'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
             _toggleRow(
               label: 'Hanya lewat Wi-Fi',
               description: 'Antrean otomatis berhenti di data seluler dan lanjut saat Wi-Fi tersambung.',
@@ -386,7 +537,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Dipakai untuk YouTube (verifikasi "bukan bot"), Instagram (Reels yang dibatasi '
           'audiens/umur, Story, Highlight, postingan privat), Facebook (video privat/umur terbatas), '
           'TikTok, dan Reddit. Impor berkas cookies.txt (format Netscape) dari browser Anda; '
-          'satu berkas bisa berisi cookies beberapa layanan sekaligus.',
+          'satu berkas bisa berisi cookies beberapa layanan sekaligus.\n'
+          'Cookies disimpan terenkripsi di perangkat (kunci dari Android Keystore).',
           style: TextStyle(fontSize: 11.5, height: 1.45, color: c.muted),
         ),
         const SizedBox(height: 12),
@@ -438,6 +590,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _cookiesTesting ? null : _testCookies,
+            icon: _cookiesTesting
+                ? SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                  )
+                : const Icon(Icons.fact_check_outlined, size: 16),
+            label: Text(_cookiesTesting ? 'Menguji…' : 'Uji cookies'),
+          ),
         ),
       ],
     );
@@ -735,6 +902,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ParallelChoice extends StatelessWidget {
+  const _ParallelChoice({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? c.accent.withValues(alpha: 0.16) : c.surfaceAlt,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: selected ? c.accent : c.stroke),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? c.text : c.muted,
+          ),
+        ),
+      ),
     );
   }
 }

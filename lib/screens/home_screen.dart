@@ -8,15 +8,21 @@ import '../core/formatters.dart';
 import '../core/history_actions.dart';
 import '../core/link_parser.dart';
 import '../core/theme.dart';
+import '../models/download_item.dart';
+import '../models/download_options.dart';
+import '../models/photo_media.dart';
 import '../models/post_media.dart';
 import '../models/video_info.dart';
 import '../services/download_manager.dart';
 import '../services/engine.dart';
+import '../services/pinterest_resolver.dart';
+import '../services/terabox_service.dart';
 import '../services/tiktok_resolver.dart';
 import '../widgets/active_download_panel.dart';
 import '../widgets/engine_badge.dart';
 import '../widgets/history_tile.dart';
 import '../widgets/queue_panel.dart';
+import 'photos_screen.dart';
 import 'playlist_screen.dart';
 import 'post_screen.dart';
 import 'result_screen.dart';
@@ -189,8 +195,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _toast('Clipboard kosong');
       return;
     }
-    final target = findLink(text);
-    final value = target?.url ?? text;
+    final links = findLinks(text);
+    final value = links.isEmpty ? text : links.map((link) => link.url).join('\n');
     _controller
       ..text = value
       ..selection = TextSelection.collapsed(offset: value.length);
@@ -205,13 +211,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     FocusScope.of(context).unfocus();
-    final target = findLink(text);
-    if (target == null) {
+    final links = findLinks(text);
+    if (links.isEmpty) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => SearchScreen(query: text)),
       );
       return;
     }
+    if (links.length > 1) {
+      _showMultiLinks(links);
+      return;
+    }
+    _openTarget(links.first);
+  }
+
+  /// Opens one link in the right tool: TeraBox list, playlist picker, quality
+  /// picker or photo picker.
+  void _openTarget(LinkTarget target) {
     if (target.isTerabox) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => TeraboxScreen(url: target.url)),
@@ -223,6 +239,138 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     _analyze(target.url, target.platform);
+  }
+
+  Future<void> _openBrowser() async {
+    try {
+      await YtEngine.instance.openBrowser();
+    } catch (error) {
+      _toast('Gagal membuka browser: $error');
+    }
+  }
+
+  /// Bottom sheet for several pasted links: tap one to open it normally, or
+  /// queue every link with its best quality.
+  Future<void> _showMultiLinks(List<LinkTarget> links) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: c.stroke,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '${links.length} tautan ditemukan',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Pilih satu tautan untuk membuka pilihan kualitas, atau unduh semuanya '
+                    'dengan kualitas terbaik.',
+                    style: TextStyle(fontSize: 11, height: 1.4, color: c.faint),
+                  ),
+                  const SizedBox(height: 10),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: links.length,
+                      itemBuilder: (context, index) {
+                        final link = links[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                            color: c.surfaceAlt,
+                            borderRadius: BorderRadius.circular(12),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                Navigator.of(sheetContext).pop();
+                                _openTarget(link);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: c.stroke),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(link.platform.icon, size: 17, color: c.accent),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            link.platform.label,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: c.text,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            link.url,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 10.5, color: c.faint),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(Icons.chevron_right_rounded, size: 18, color: c.faint),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FilledButton.icon(
+                    onPressed: () {
+                      Navigator.of(sheetContext).pop();
+                      _downloadAllBest(links);
+                    },
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                    icon: const Icon(Icons.download_for_offline_outlined, size: 19),
+                    label: Text('Unduh semua (${links.length} tautan)'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _askPlaylist(LinkTarget target) async {
@@ -310,13 +458,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       final rawEntries = json['entries'];
       if (rawEntries is List) {
-        final collection = PostCollection.fromJson(link, json);
-        if (collection.entries.isEmpty) {
+        var collection = PostCollection.fromJson(link, json);
+        if (platform == LinkPlatform.instagram && collection.skipped > 0) {
+          final photos = await _tryInstagramPhotos(link);
+          if (photos != null && photos.photos.isNotEmpty) {
+            collection = collection.withPhotos(photos.photos);
+          }
+        }
+        if (collection.entries.isEmpty && collection.photos.isEmpty) {
           throw EngineException(_noMediaMessage(platform));
         }
-        _analyzeTicker?.cancel();
+        _finishAnalyze();
         if (!mounted) return;
-        setState(() => _analyzing = false);
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => PostScreen(collection: collection)),
         );
@@ -326,23 +479,343 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (info.formats.isEmpty) {
         throw EngineException(_noMediaMessage(platform));
       }
-      _analyzeTicker?.cancel();
+      _finishAnalyze();
       if (!mounted) return;
-      setState(() => _analyzing = false);
       await Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => ResultScreen(info: info)),
       );
     } on EngineException catch (error) {
-      _analyzeTicker?.cancel();
+      _finishAnalyze();
       if (!mounted) return;
-      setState(() => _analyzing = false);
+      if (platform == LinkPlatform.tiktok && error.code == 'NO_MEDIA') {
+        if (await _openPhotos(() => TikTokResolver.resolvePhotos(link))) return;
+      } else if (platform == LinkPlatform.pinterest) {
+        if (await _openPhotos(() => PinterestResolver.resolve(link))) return;
+      } else if (platform == LinkPlatform.instagram) {
+        if (await _openPhotos(() => _instagramPhotos(link))) return;
+      }
       _showAnalyzeError(error.message, platform);
     } catch (error) {
-      _analyzeTicker?.cancel();
+      _finishAnalyze();
       if (!mounted) return;
-      setState(() => _analyzing = false);
+      if (platform == LinkPlatform.tiktok) {
+        if (await _openPhotos(() => TikTokResolver.resolvePhotos(link))) return;
+      }
       _showAnalyzeError('Gagal membaca video: ${error.toString()}', platform);
     }
+  }
+
+  void _finishAnalyze() {
+    _analyzeTicker?.cancel();
+    _analyzeTicker = null;
+    if (mounted) setState(() => _analyzing = false);
+  }
+
+  Future<PhotoCollection> _instagramPhotos(String link) async {
+    final raw = await YtEngine.instance.instagramPhotos(link);
+    return PhotoCollection.fromInstagramJson(link, raw);
+  }
+
+  Future<PhotoCollection?> _tryInstagramPhotos(String link) async {
+    try {
+      return await _instagramPhotos(link);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Tries a platform-specific photo resolver; opens [PhotosScreen] when it
+  /// finds images. Returns false so the caller can show its original error.
+  Future<bool> _openPhotos(Future<PhotoCollection> Function() loader) async {
+    PhotoCollection? collection;
+    try {
+      collection = await loader();
+    } catch (_) {
+      return false;
+    }
+    if (collection.isEmpty) return false;
+    _finishAnalyze();
+    if (!mounted) return false;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => PhotosScreen(collection: collection!)),
+    );
+    return true;
+  }
+
+  // ------------------------------------------------- multi-link batch flow
+
+  DownloadOption? _bestOption(VideoInfo info) {
+    for (final kind in const [
+      DownloadKind.videoAudio,
+      DownloadKind.videoOnly,
+      DownloadKind.audioOnly,
+    ]) {
+      final options = buildDownloadOptions(info, kind);
+      final option = defaultOption(options, kind);
+      if (option != null) return option;
+    }
+    return null;
+  }
+
+  DownloadJob? _jobFromInfo(
+    String pageUrl,
+    VideoInfo info, {
+    String? label,
+    int? playlistIndex,
+    String? outputTemplate,
+  }) {
+    final option = _bestOption(info);
+    if (option == null) return null;
+    final chosen = playlistIndex == null
+        ? option
+        : option.copyWith(
+            args: [
+              ...option.args,
+              '--yes-playlist',
+              '--playlist-items',
+              '$playlistIndex',
+            ],
+          );
+    return DownloadJob(
+      url: playlistIndex != null ? pageUrl : (info.directUrl ?? info.url),
+      title: label ?? info.title,
+      uploader: info.uploader,
+      thumbnail: info.thumbnail,
+      duration: info.duration,
+      option: chosen,
+      outputTemplate: outputTemplate,
+      refreshUrl: pageUrl,
+      playlistIndex: playlistIndex,
+    );
+  }
+
+  DownloadJob _teraboxJob(String shareUrl, TeraboxFile file) {
+    final kind = file.isVideo
+        ? DownloadKind.videoAudio
+        : file.isAudio
+            ? DownloadKind.audioOnly
+            : DownloadKind.file;
+    final ext = file.extension.isEmpty ? 'bin' : file.extension;
+    final args = <String>['--no-playlist'];
+    file.headers.forEach((key, value) {
+      args.addAll(['--add-header', '$key: $value']);
+    });
+    final option = DownloadOption(
+      kind: kind,
+      title: file.name,
+      subtitle: '${ext.toUpperCase()} · file asli TeraBox',
+      badge: '',
+      container: ext.toUpperCase(),
+      args: args,
+      ext: ext,
+      mime: file.mime,
+      bytes: file.size > 0 ? file.size : null,
+      merge: false,
+    );
+    final name = file.name
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
+        .replaceAll('%', '%%')
+        .trim();
+    final base = name.isEmpty ? 'Berkas' : name;
+    return DownloadJob(
+      url: file.dlink,
+      title: file.name,
+      uploader: 'TeraBox',
+      thumbnail: file.thumb,
+      duration: file.duration == null ? null : Duration(seconds: file.duration!),
+      option: option,
+      outputTemplate: '$base [${file.fsId}].${file.extension.isEmpty ? 'bin' : file.extension}',
+      refreshUrl: shareUrl,
+      teraboxFileId: file.fsId,
+    );
+  }
+
+  Future<List<DownloadJob>> _jobsForLink(LinkTarget target) async {
+    final link = target.url;
+    final platform = target.platform;
+    if (platform == LinkPlatform.terabox) {
+      final share = await YtEngine.instance.teraboxResolve(link);
+      final files = share.files.where((file) => file.hasDirectLink).toList();
+      if (files.isEmpty) {
+        throw EngineException(
+          share.hasCookie
+              ? 'Tautan TeraBox tidak memberikan tautan unduh. Cookies mungkin kedaluwarsa.'
+              : 'TeraBox butuh cookies untuk mengunduh file asli. Atur di Pengaturan → Cookies TeraBox.',
+        );
+      }
+      return files.map((file) => _teraboxJob(link, file)).toList();
+    }
+    if (platform == LinkPlatform.tiktok) {
+      try {
+        final info = VideoInfo.fromJson(await TikTokResolver.resolve(link));
+        final job = _jobFromInfo(link, info);
+        if (job != null) return [job];
+      } on EngineException catch (error) {
+        if (error.code != 'NO_MEDIA') rethrow;
+      }
+      final photos = await TikTokResolver.resolvePhotos(link);
+      return photos.jobs();
+    }
+    if (platform == LinkPlatform.pinterest) {
+      try {
+        final json = await YtEngine.instance.analyze(link, playlist: false);
+        final info = VideoInfo.fromJson(json);
+        final job = _jobFromInfo(link, info);
+        if (job != null) return [job];
+      } on EngineException catch (_) {
+        // Image pin: fall through to the page resolver.
+      }
+      final photos = await PinterestResolver.resolve(link);
+      return photos.jobs();
+    }
+    if (platform == LinkPlatform.instagram) {
+      try {
+        final json = await YtEngine.instance.analyze(link, playlist: true);
+        final rawEntries = json['entries'];
+        if (rawEntries is List) {
+          var collection = PostCollection.fromJson(link, json);
+          if (collection.skipped > 0) {
+            final photos = await _tryInstagramPhotos(link);
+            if (photos != null && photos.photos.isNotEmpty) {
+              collection = collection.withPhotos(photos.photos);
+            }
+          }
+          final jobs = <DownloadJob>[];
+          for (final entry in collection.entries) {
+            final job = _jobFromInfo(
+              link,
+              entry.info,
+              label: '${collection.title} · ${entry.index}',
+              playlistIndex: entry.index,
+              outputTemplate: collection.templateFor(entry),
+            );
+            if (job != null) jobs.add(job);
+          }
+          jobs.addAll(
+            collection.photoJobs(collection.photos.map((photo) => photo.index).toSet()),
+          );
+          if (jobs.isNotEmpty) return jobs;
+        } else {
+          final info = VideoInfo.fromJson(json);
+          final job = _jobFromInfo(link, info);
+          if (job != null) return [job];
+        }
+      } on EngineException catch (_) {
+        // Photo-only post or login-restricted: try the photo resolver below.
+      }
+      final photos = await _instagramPhotos(link);
+      return photos.jobs();
+    }
+    final json = await YtEngine.instance.analyze(
+      link,
+      playlist: platform != LinkPlatform.youtube,
+    );
+    final rawEntries = json['entries'];
+    if (rawEntries is List) {
+      final collection = PostCollection.fromJson(link, json);
+      final jobs = <DownloadJob>[];
+      for (final entry in collection.entries) {
+        final job = _jobFromInfo(
+          link,
+          entry.info,
+          label: '${collection.title} · ${entry.index}',
+          playlistIndex: entry.index,
+          outputTemplate: collection.templateFor(entry),
+        );
+        if (job != null) jobs.add(job);
+      }
+      if (jobs.isNotEmpty) return jobs;
+      throw EngineException(_noMediaMessage(platform));
+    }
+    final info = VideoInfo.fromJson(json);
+    final job = _jobFromInfo(link, info);
+    if (job == null) throw EngineException(_noMediaMessage(platform));
+    return [job];
+  }
+
+  Future<void> _downloadAllBest(List<LinkTarget> links) async {
+    if (_analyzing) return;
+    final progress = ValueNotifier<String>('Menyiapkan…');
+    var dialogVisible = true;
+    if (mounted) {
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _BatchProgressDialog(progress: progress),
+        ).then((_) => dialogVisible = false),
+      );
+    }
+    var queued = 0;
+    final failures = <String>[];
+    for (var i = 0; i < links.length; i++) {
+      final link = links[i];
+      progress.value = 'Menganalisa ${i + 1}/${links.length}: ${link.platform.label}…';
+      try {
+        final jobs = await _jobsForLink(link);
+        if (jobs.isEmpty) {
+          failures.add('${link.platform.label}: tidak ada media yang bisa diunduh');
+          continue;
+        }
+        await _manager.enqueueAll(jobs);
+        queued += jobs.length;
+      } catch (error) {
+        final message = error is EngineException
+            ? _friendlyAnalyzeError(error.message, link.platform)
+            : error.toString();
+        failures.add('${link.platform.label}: $message');
+      }
+    }
+    if (!mounted) return;
+    if (dialogVisible) Navigator.of(context, rootNavigator: true).pop();
+    progress.dispose();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Unduh semua selesai'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                queued > 0
+                    ? '$queued berkas masuk antrean unduhan dengan kualitas terbaik.'
+                    : 'Tidak ada berkas yang masuk antrean.',
+                style: TextStyle(fontSize: 12.5, height: 1.5, color: c.text),
+              ),
+              if (failures.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '${failures.length} tautan gagal:',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.danger),
+                ),
+                const SizedBox(height: 4),
+                for (final failure in failures.take(6))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      '• $failure',
+                      style: TextStyle(fontSize: 11, height: 1.4, color: c.muted),
+                    ),
+                  ),
+                if (failures.length > 6)
+                  Text(
+                    '…dan ${failures.length - 6} lainnya.',
+                    style: TextStyle(fontSize: 11, color: c.faint),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Shows the friendly message and, when the service is asking for a login,
@@ -391,15 +864,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _noMediaMessage(LinkPlatform platform) {
     switch (platform) {
       case LinkPlatform.instagram:
-        return 'Postingan ini tidak punya video yang bisa diunduh. '
-            'Mesin yt-dlp belum mendukung unduhan foto Instagram; '
-            'carousel yang berisi video tetap bisa dipilih.';
+        return 'Postingan ini tidak punya video atau foto yang bisa diunduh. '
+            'Untuk foto Instagram, impor cookies akun di Pengaturan → Cookies layanan.';
       case LinkPlatform.pinterest:
-        return 'Pin Pinterest ini tidak berisi video. '
-            'Mesin yt-dlp saat ini hanya bisa mengunduh video Pinterest, bukan gambar.';
+        return 'Pin Pinterest ini tidak berisi video atau gambar yang bisa diunduh.';
       case LinkPlatform.tiktok:
-        return 'Postingan TikTok ini tidak punya video atau audio yang bisa diunduh. '
-            'Slideshow foto TikTok belum didukung.';
+        return 'Postingan TikTok ini tidak punya video atau foto yang bisa diunduh.';
       default:
         return 'Tautan ini tidak punya video atau audio yang bisa diunduh.';
     }
@@ -463,7 +933,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   String get _submitLabel {
-    if (findLink(_controller.text) != null) {
+    final links = findLinks(_controller.text);
+    if (links.length > 1) return 'Proses ${links.length} tautan';
+    if (links.isNotEmpty) {
       final started = _analyzeStartedAt;
       if (!_analyzing || started == null) return 'Analisa tautan';
       final seconds = DateTime.now().difference(started).inSeconds;
@@ -480,7 +952,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: ListenableBuilder(
           listenable: _manager,
           builder: (context, _) {
-            final task = _manager.active;
+            final tasks = _manager.activeTasks;
             final recent = _manager.history.take(3).toList();
             return CustomScrollView(
               physics: const BouncingScrollPhysics(),
@@ -516,11 +988,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                if (task != null)
+                if (tasks.isNotEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-                      child: ActiveDownloadPanel(task: task),
+                      child: Column(
+                        children: [
+                          for (final task in tasks)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: ActiveDownloadPanel(task: task),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 if (_manager.queue.isNotEmpty)
@@ -657,6 +1137,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(width: 8),
         IconButton(
+          onPressed: _openBrowser,
+          icon: const Icon(Icons.public_rounded, size: 19),
+          color: c.muted,
+          style: IconButton.styleFrom(
+            backgroundColor: c.surface,
+            side: BorderSide(color: c.stroke),
+            fixedSize: const Size(38, 38),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+          ),
+          tooltip: 'Browser',
+        ),
+        const SizedBox(width: 8),
+        IconButton(
           onPressed: () {
             final dark = Theme.of(context).brightness == Brightness.dark;
             AppSettings.instance.setThemeMode(dark ? ThemeMode.light : ThemeMode.dark);
@@ -684,7 +1177,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildSearchCard() {
     final hasText = _controller.text.trim().isNotEmpty;
-    final target = findLink(_controller.text);
+    final links = findLinks(_controller.text);
+    final target = links.isEmpty ? null : links.first;
+    final isMulti = links.length > 1;
     final isLink = target != null;
 
     return Container(
@@ -709,9 +1204,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: Row(
               children: [
                 Icon(
-                  isLink
-                      ? target.platform.icon
-                      : Icons.search_rounded,
+                  isMulti
+                      ? Icons.playlist_add_check_rounded
+                      : isLink
+                          ? target.platform.icon
+                          : Icons.search_rounded,
                   size: 18,
                   color: isLink ? c.accent : c.faint,
                 ),
@@ -772,11 +1269,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     )
                   else
                     Icon(
-                      isLink
-                          ? (target.isTerabox
-                              ? Icons.cloud_download_outlined
-                              : Icons.link_rounded)
-                          : Icons.search_rounded,
+                      isMulti
+                          ? Icons.download_for_offline_outlined
+                          : isLink
+                              ? (target.isTerabox
+                                  ? Icons.cloud_download_outlined
+                                  : Icons.link_rounded)
+                              : Icons.search_rounded,
                       size: 18,
                     ),
                   const SizedBox(width: 8),
@@ -793,10 +1292,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 9),
           Text(
-            isLink
-                ? 'Tautan ${target.platform.label} dikenali. Tekan tombol untuk melanjutkan.'
-                : 'Tempel tautan dari layanan yang didukung, atau tulis judul untuk '
-                    'mencari video di YouTube.',
+            isMulti
+                ? '${links.length} tautan dikenali. Tekan tombol untuk memilih satu atau '
+                    'mengunduh semuanya.'
+                : isLink
+                    ? 'Tautan ${target.platform.label} dikenali. Tekan tombol untuk melanjutkan.'
+                    : 'Tempel tautan dari layanan yang didukung, atau tulis judul untuk '
+                        'mencari video di YouTube.',
             style: TextStyle(fontSize: 11, height: 1.4, color: c.faint),
           ),
         ],
@@ -810,6 +1312,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       physics: const BouncingScrollPhysics(),
       child: Row(
         children: [
+          Material(
+            color: c.accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: _openBrowser,
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: c.accent.withValues(alpha: 0.45)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.public_rounded, size: 14, color: c.accent),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Browser',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
           for (final platform in LinkPlatform.values) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -872,6 +1405,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             'Tempel tautan atau cari judul di atas, lalu pilih kualitas dan mulai unduh.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, height: 1.5, color: c.faint),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BatchProgressDialog extends StatelessWidget {
+  const _BatchProgressDialog({required this.progress});
+
+  final ValueNotifier<String> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
+    return AlertDialog(
+      content: Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2.2, color: c.accent),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: ValueListenableBuilder<String>(
+              valueListenable: progress,
+              builder: (_, value, _) => Text(
+                value,
+                style: TextStyle(fontSize: 12.5, height: 1.4, color: c.text),
+              ),
+            ),
           ),
         ],
       ),

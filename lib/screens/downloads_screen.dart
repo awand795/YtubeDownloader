@@ -35,7 +35,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         child: ListenableBuilder(
           listenable: _manager,
           builder: (context, _) {
-            final task = _manager.active;
+            final tasks = _manager.activeTasks;
             final history = _manager.history;
             final filtered = _filter == null
                 ? history
@@ -81,11 +81,19 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     ),
                   ),
                 ),
-                if (task != null)
+                if (tasks.isNotEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                      child: ActiveDownloadPanel(task: task),
+                      child: Column(
+                        children: [
+                          for (final task in tasks)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: ActiveDownloadPanel(task: task),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 if (_manager.queue.isNotEmpty)

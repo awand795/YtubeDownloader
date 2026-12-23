@@ -17,17 +17,27 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.pow
 
 /**
- * Runs a single yt-dlp download in the foreground so Android does not kill the
+ * Runs yt-dlp downloads in the foreground so Android does not kill the
  * process when the app is backgrounded or the screen turns off.
+ *
+ * Several tasks can run at once (the Dart side decides the limit). A single
+ * foreground notification summarises them while more than one is active; each
+ * task has its own notification with a pause and a cancel action.
  */
 class DownloadService : Service() {
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val activeTaskIds = ConcurrentHashMap.newKeySet<String>()
+    private val lastProgress = ConcurrentHashMap<String, Int>()
+    private val lastText = ConcurrentHashMap<String, String>()
+    private var currentForegroundId = 0
 
     companion object {
         const val ACTION_START = "com.ytdlp.yt_downloader.DOWNLOAD_START"
@@ -52,15 +62,32 @@ class DownloadService : Service() {
         @Volatile var onError: ((taskId: String, error: Throwable) -> Unit)? = null
         @Volatile var onPause: ((taskId: String) -> Unit)? = null
         @Volatile var currentTaskId: String? = null
+
+        fun taskNotificationId(taskId: String): Int {
+            val hash = taskId.hashCode() and 0x7fffffff
+            return 6000 + (hash % 4000)
+        }
     }
 
     private var currentTaskIdLocal: String? = null
+
+    @Volatile
+    private var initialized = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+    }
+
+    @Synchronized
+    private fun ensureInitialized() {
+        if (initialized) return
+        YoutubeDL.getInstance().init(applicationContext)
+        FFmpeg.getInstance().init(applicationContext)
+        runCatching { YtDlpUpdater.ensureBundled(applicationContext) }
+        initialized = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -70,18 +97,24 @@ class DownloadService : Service() {
                 if (id != null) {
                     try { YoutubeDL.getInstance().destroyProcessById(id) } catch (_: Throwable) {}
                     onPause?.invoke(id)
+                    if (activeTaskIds.contains(id)) {
+                        // The worker removes the task when the cancelled process
+                        // unwinds; meanwhile hide its progress right away.
+                        mainHandler.post {
+                            if (activeTaskIds.contains(id)) refreshForeground()
+                        }
+                    } else {
+                        refreshForeground()
+                    }
                 }
-                stopForegroundCompat()
-                stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_CANCEL -> {
                 val id = intent.getStringExtra(EXTRA_TASK_ID) ?: currentTaskIdLocal
                 if (id != null) {
                     try { YoutubeDL.getInstance().destroyProcessById(id) } catch (_: Throwable) {}
+                    if (!activeTaskIds.contains(id)) refreshForeground()
                 }
-                stopForegroundCompat()
-                stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -93,31 +126,34 @@ class DownloadService : Service() {
 
                 currentTaskIdLocal = taskId
                 currentTaskId = taskId
+                activeTaskIds.add(taskId)
+                lastProgress[taskId] = 0
+                lastText[taskId] = "Menyiapkan…"
 
-                val notification = buildNotification(taskId, 0, "Menyiapkan…")
-                startForeground(NOTIF_ID, notification)
+                // Post the foreground notice immediately (Android requires it
+                // within a few seconds of startForegroundService).
+                refreshForeground()
 
                 worker.execute {
                     try {
                         ensureInitialized()
                         val path = runDownload(url, args, taskId, template) { progress, eta, line ->
                             mainHandler.post {
-                                // startForeground (not just notify) is the reliable way to
-                                // refresh a foreground-service notification on every OEM.
-                                updateNotification(taskId, progress.toInt(), progressText(progress, line))
+                                val text = progressText(progress, line)
+                                lastProgress[taskId] = progress.toInt()
+                                lastText[taskId] = text
+                                updateTaskNotification(taskId, progress.toInt(), text)
                                 onProgress?.invoke(taskId, progress, eta, line)
                             }
                         }
                         mainHandler.post {
                             onComplete?.invoke(taskId, path)
-                            stopForegroundCompat()
-                            stopSelf()
+                            finishTask(taskId)
                         }
                     } catch (e: Throwable) {
                         mainHandler.post {
                             onError?.invoke(taskId, e)
-                            stopForegroundCompat()
-                            stopSelf()
+                            finishTask(taskId)
                         }
                     }
                 }
@@ -126,18 +162,94 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun ensureInitialized() {
-        YoutubeDL.getInstance().init(applicationContext)
-        FFmpeg.getInstance().init(applicationContext)
-        runCatching { YtDlpUpdater.ensureBundled(applicationContext) }
+    /** Removes a finished task and promotes the next one to the foreground. */
+    @Synchronized
+    private fun finishTask(taskId: String) {
+        activeTaskIds.remove(taskId)
+        lastProgress.remove(taskId)
+        lastText.remove(taskId)
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notifId = taskNotificationId(taskId)
+        if (notifId != currentForegroundId) {
+            manager.cancel(notifId)
+        }
+        refreshForeground()
+    }
+
+    @Synchronized
+    private fun updateTaskNotification(taskId: String, progress: Int, text: String) {
+        if (!activeTaskIds.contains(taskId)) return
+        val count = activeTaskIds.size
+        if (count <= 1) {
+            // startForeground (not just notify) is the reliable way to refresh
+            // a foreground-service notification on every OEM.
+            startForeground(
+                taskNotificationId(taskId),
+                buildTaskNotification(taskId, progress, text, 1),
+            )
+            currentForegroundId = taskNotificationId(taskId)
+        } else {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(
+                taskNotificationId(taskId),
+                buildTaskNotification(taskId, progress, text, count),
+            )
+        }
+    }
+
+    /** Keeps exactly one foreground notification in sync with active tasks. */
+    @Synchronized
+    private fun refreshForeground() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ids = activeTaskIds.toList()
+        if (ids.isEmpty()) {
+            if (currentForegroundId != 0) {
+                stopForegroundCompat()
+                currentForegroundId = 0
+            }
+            manager.cancel(NOTIF_ID)
+            stopSelf()
+            return
+        }
+        val targetId: Int
+        val notification: Notification
+        if (ids.size == 1) {
+            val only = ids[0]
+            targetId = taskNotificationId(only)
+            notification = buildTaskNotification(
+                only,
+                lastProgress[only] ?: 0,
+                lastText[only] ?: "Mengunduh…",
+                1,
+            )
+        } else {
+            targetId = NOTIF_ID
+            notification = buildSummaryNotification(ids.size)
+        }
+        startForeground(targetId, notification)
+        if (currentForegroundId != 0 && currentForegroundId != targetId) {
+            manager.cancel(currentForegroundId)
+        }
+        currentForegroundId = targetId
+        if (ids.size > 1) {
+            for (id in ids) {
+                manager.notify(
+                    taskNotificationId(id),
+                    buildTaskNotification(
+                        id,
+                        lastProgress[id] ?: 0,
+                        lastText[id] ?: "Mengunduh…",
+                        ids.size,
+                    ),
+                )
+            }
+        }
     }
 
     private fun workDir(): File {
         val base = getExternalFilesDir(null) ?: filesDir
         return File(base, "media").apply { mkdirs() }
     }
-
-    private fun cookiesFile(): File = File(filesDir, "cookies.txt")
 
     private fun runDownload(
         url: String,
@@ -149,61 +261,66 @@ class DownloadService : Service() {
         val dir = workDir()
         val existing = dir.listFiles()?.map { it.absolutePath }?.toHashSet() ?: emptySet<String>()
         val startedAt = System.currentTimeMillis()
-        val request = YoutubeDLRequest(url).apply {
-            // Playlist slides (Instagram carousel, stories) carry their own
-            // --yes-playlist flag and must keep playlist processing enabled.
-            if ("--yes-playlist" !in mediaArgs) addOption("--no-playlist")
-            addOption("--no-mtime")
-            addOption("--no-warnings")
-            addOption("--no-colors")
-            addOption("--newline")
-            addOption("--windows-filenames")
-            addOption("--socket-timeout", "20")
-            addOption("--retries", "10")
-            addOption("--fragment-retries", "15")
-            // Resume from the .part left behind by a paused download.
-            addOption("--continue")
-            // YouTube serves video in fragments; fetching several at once is the
-            // main throughput lever on a fast connection.
-            addOption("--concurrent-fragments", "8")
-            // YouTube throttles each long request; smaller ranged chunks keep
-            // the connection fast (measured ~20x on the same network).
-            addOption("--http-chunk-size", "1M")
-            // A job that brings its own Cookie header (TeraBox) must not also
-            // receive the YouTube cookies file, or the headers collide.
-            val hasOwnCookie = mediaArgs.any { it.startsWith("Cookie:", ignoreCase = true) }
-            if (!hasOwnCookie && cookiesFile().exists()) {
-                addOption("--cookies", cookiesFile().absolutePath)
+        // A job that brings its own Cookie header (TeraBox) must not also
+        // receive the service cookies file, or the headers collide.
+        val hasOwnCookie = mediaArgs.any { it.startsWith("Cookie:", ignoreCase = true) }
+        val cookies = if (hasOwnCookie) null else ServiceCookies.materialize(applicationContext)
+        try {
+            val request = YoutubeDLRequest(url).apply {
+                // Playlist slides (Instagram carousel, stories) carry their own
+                // --yes-playlist flag and must keep playlist processing enabled.
+                if ("--yes-playlist" !in mediaArgs) addOption("--no-playlist")
+                addOption("--no-mtime")
+                addOption("--no-warnings")
+                addOption("--no-colors")
+                addOption("--newline")
+                addOption("--windows-filenames")
+                addOption("--socket-timeout", "20")
+                addOption("--retries", "10")
+                addOption("--fragment-retries", "15")
+                // Resume from the .part left behind by a paused download.
+                addOption("--continue")
+                // YouTube serves video in fragments; fetching several at once is the
+                // main throughput lever on a fast connection.
+                addOption("--concurrent-fragments", "8")
+                // YouTube throttles each long request; smaller ranged chunks keep
+                // the connection fast (measured ~20x on the same network).
+                addOption("--http-chunk-size", "1M")
+                if (cookies != null) {
+                    addOption("--cookies", cookies.absolutePath)
+                }
+                // Same YouTube extractor flags as the analysis request, otherwise
+                // the format picked there may not exist in this extraction. Kept
+                // out when a signed-in YouTube cookies file is active, matching
+                // the analysis path.
+                if (!YtDlpArgs.hasYoutubeAuthCookies(cookies ?: File("/nonexistent"))) {
+                    addOption("--extractor-args", YtDlpArgs.YOUTUBE_FAST)
+                }
+                mediaArgs.forEach { addOption(it) }
+                addOption("-o", "${dir.absolutePath}/$template")
+                addOption("--no-simulate")
             }
-            // Same YouTube extractor flags as the analysis request, otherwise
-            // the format picked there may not exist in this extraction. Kept
-            // out when a signed-in YouTube cookies file is active, matching
-            // the analysis path.
-            if (!YtDlpArgs.hasYoutubeAuthCookies(cookiesFile())) {
-                addOption("--extractor-args", YtDlpArgs.YOUTUBE_FAST)
+
+            val response = YoutubeDL.getInstance().execute(request, taskId) { progress, eta, line ->
+                onProgress(progress, eta.toInt(), line.takeLast(160))
             }
-            mediaArgs.forEach { addOption(it) }
-            addOption("-o", "${dir.absolutePath}/$template")
-            addOption("--no-simulate")
-        }
 
-        val response = YoutubeDL.getInstance().execute(request, taskId) { progress, eta, line ->
-            onProgress(progress, eta.toInt(), line.takeLast(160))
-        }
-
-        val files = dir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") }
-            ?: emptyList()
-        val produced = files
-            .filter { it.absolutePath !in existing }
-            .maxByOrNull { it.lastModified() }
-            ?: files
-                .filter { it.lastModified() >= startedAt - 2_000 }
+            val files = dir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".part") }
+                ?: emptyList()
+            val produced = files
+                .filter { it.absolutePath !in existing }
                 .maxByOrNull { it.lastModified() }
-            ?: throw RuntimeException(
-                "Unduhan selesai tetapi berkas tidak ditemukan (${response.out.takeLast(300)})"
-            )
-        return produced.absolutePath
+                ?: files
+                    .filter { it.lastModified() >= startedAt - 2_000 }
+                    .maxByOrNull { it.lastModified() }
+                ?: throw RuntimeException(
+                    "Unduhan selesai tetapi berkas tidak ditemukan (${response.out.takeLast(300)})"
+                )
+            return produced.absolutePath
+        } finally {
+            cookies?.delete()
+        }
     }
 
     /** "45% · 2,1 MB/s · 820 MB / 1,8 GB" from a yt-dlp download line. */
@@ -274,13 +391,19 @@ class DownloadService : Service() {
         }
     }
 
-    private fun buildNotification(taskId: String, progress: Int, text: String): Notification {
+    private fun buildTaskNotification(
+        taskId: String,
+        progress: Int,
+        text: String,
+        summaryCount: Int,
+    ): Notification {
+        val notifId = taskNotificationId(taskId)
         val cancelIntent = Intent(this, DownloadService::class.java).apply {
             action = ACTION_CANCEL
             putExtra(EXTRA_TASK_ID, taskId)
         }
         val cancelPending = PendingIntent.getService(
-            this, 0, cancelIntent,
+            this, notifId * 2 + 1, cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val pauseIntent = Intent(this, DownloadService::class.java).apply {
@@ -288,13 +411,23 @@ class DownloadService : Service() {
             putExtra(EXTRA_TASK_ID, taskId)
         }
         val pausePending = PendingIntent.getService(
-            this, 1, pauseIntent,
+            this, notifId * 2, pauseIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this, notifId * 2 + 2, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("YtubeDownloader")
+            .setContentTitle(
+                if (summaryCount > 1) "YtubeDownloader · $summaryCount unduhan" else "YtubeDownloader",
+            )
             .setContentText(text)
+            .setContentIntent(openPending)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setSilent(true)
@@ -306,13 +439,30 @@ class DownloadService : Service() {
             .setProgress(100, progress.coerceIn(0, 100), progress <= 0)
             .addAction(android.R.drawable.ic_media_pause, "Jeda", pausePending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Batal", cancelPending)
-            .build()
+        return builder.build()
     }
 
-    private fun updateNotification(taskId: String, progress: Int, text: String) {
-        // Updating via startForeground keeps the progress bar in sync on devices
-        // where NotificationManager.notify() is throttled for foreground notifs.
-        startForeground(NOTIF_ID, buildNotification(taskId, progress, text))
+    private fun buildSummaryNotification(count: Int): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this, 1, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("YtubeDownloader")
+            .setContentText("$count unduhan berjalan")
+            .setContentIntent(openPending)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setProgress(0, 0, true)
+            .build()
     }
 
     private fun stopForegroundCompat() {

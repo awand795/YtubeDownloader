@@ -16,9 +16,9 @@ class ActiveDownloadPanel extends StatelessWidget {
     final manager = DownloadManager.instance;
     return ActiveDownloadCard(
       task: task,
-      onCancel: manager.cancel,
-      onDismiss: manager.dismissActive,
-      onPause: manager.pause,
+      onCancel: () => manager.cancelTask(task),
+      onDismiss: () => manager.dismissActive(task),
+      onPause: () => manager.pauseTask(task),
       onOpen: () => _run(context, () => _openFile(task)),
       onShare: () => _run(context, () => _shareFile(task)),
     );

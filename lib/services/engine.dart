@@ -55,11 +55,32 @@ class YtEngine {
   static final YtEngine instance = YtEngine._();
 
   static const MethodChannel _channel = MethodChannel('tubegrab/engine');
+  static const MethodChannel _browserChannel = MethodChannel('tubegrab/browser');
   static const EventChannel _events = EventChannel('tubegrab/progress');
   static const EventChannel _links = EventChannel('tubegrab/links');
 
   Stream<EngineProgress>? _progressStream;
   Stream<String>? _sharedLinkStream;
+  final StreamController<Map<String, dynamic>> _browserCaptures =
+      StreamController<Map<String, dynamic>>.broadcast();
+  bool _browserHandlerReady = false;
+
+  /// Links the built-in browser hands to the downloader.
+  Stream<Map<String, dynamic>> get browserCaptures => _browserCaptures.stream;
+
+  void _ensureBrowserHandler() {
+    if (_browserHandlerReady) return;
+    _browserHandlerReady = true;
+    _browserChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onCaptured' && call.arguments is Map) {
+        _browserCaptures.add(
+          (call.arguments as Map).cast<String, dynamic>(),
+        );
+        return true;
+      }
+      return null;
+    });
+  }
 
   /// YouTube links shared into the app while it is already open.
   Stream<String> get sharedLinks {
@@ -70,6 +91,22 @@ class YtEngine {
 
   /// A link that launched the app before any listener was attached.
   Future<String?> takeSharedLink() => _invoke<String>('takeSharedLink');
+
+  /// Opens the built-in browser. Pass [refreshTaskId] to arm a link refresh
+  /// for a failed browser download.
+  Future<bool> openBrowser({
+    String? url,
+    String? refreshTaskId,
+    String? refreshTitle,
+  }) async {
+    _ensureBrowserHandler();
+    final result = await _invoke<bool>('openBrowser', {
+      'url': url,
+      'refreshTaskId': refreshTaskId,
+      'refreshTitle': refreshTitle,
+    });
+    return result ?? false;
+  }
 
   /// "wifi", "mobile", "other" or "none".
   Future<String> networkType() async {
@@ -127,6 +164,7 @@ class YtEngine {
   }
 
   Future<EngineStatus> init() async {
+    _ensureBrowserHandler();
     final result = await _invoke<Map<Object?, Object?>>('init');
     return _status(result);
   }
@@ -369,6 +407,76 @@ class YtEngine {
   Future<bool> clearTeraboxCookie() async {
     final result = await _invoke<Map<Object?, Object?>>('clearTeraboxCookie');
     return result?['hasCookie'] == true;
+  }
+
+  /// Checks the stored cookies for format, login cookie and expiry.
+  Future<Map<String, dynamic>> testCookies() async {
+    final result = await _invoke<Map<Object?, Object?>>('testCookies');
+    return (result ?? const {}).cast<String, dynamic>();
+  }
+
+  /// Reads the photo slides of an Instagram post (needs Instagram cookies).
+  /// Returns the raw JSON produced by the native resolver.
+  Future<String> instagramPhotos(String url) async {
+    final raw = await _invoke<String>(
+      'instagramPhotos',
+      {'url': url},
+      const Duration(seconds: 50),
+    );
+    if (raw == null || raw.isEmpty) {
+      throw EngineException('Instagram tidak mengembalikan foto untuk tautan ini.');
+    }
+    return raw;
+  }
+
+  // --------------------------------------------------------------- storage
+
+  /// Current output folder: `{custom: bool, label: String}`.
+  Future<Map<String, dynamic>> destinationFolder() async {
+    try {
+      final result = await _invoke<Map<Object?, Object?>>('destinationFolder');
+      return (result ?? const {}).cast<String, dynamic>();
+    } catch (_) {
+      return const {'custom': false, 'label': 'Download / YtubeDownloader'};
+    }
+  }
+
+  /// Opens the system folder picker. Returns null when the user cancels.
+  Future<Map<String, dynamic>?> pickDownloadFolder() async {
+    final result = await _invoke<Map<Object?, Object?>>('pickDownloadFolder');
+    if (result == null) return null;
+    return result.cast<String, dynamic>();
+  }
+
+  Future<Map<String, dynamic>> resetDownloadFolder() async {
+    final result = await _invoke<Map<Object?, Object?>>('resetDownloadFolder');
+    return (result ?? const {}).cast<String, dynamic>();
+  }
+
+  // ----------------------------------------------------------- notifications
+
+  /// Posts a "download finished" or "download failed" notice with Buka/Bagikan
+  /// actions when the download succeeds.
+  Future<void> notifyDownloadResult({
+    required String taskId,
+    required String title,
+    required bool success,
+    String? locator,
+    String? mime,
+    String? error,
+  }) async {
+    try {
+      await _invoke<bool>('notifyDownloadResult', {
+        'taskId': taskId,
+        'title': title,
+        'success': success,
+        'locator': locator,
+        'mime': mime,
+        'error': error,
+      });
+    } catch (_) {
+      // A missing notification is not worth failing a finished download.
+    }
   }
 
   Future<T?> _invoke<T>(

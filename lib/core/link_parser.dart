@@ -179,6 +179,34 @@ LinkTarget? findLink(String input) {
   return detectLink(text);
 }
 
+/// Finds every supported service link inside free text (a paste with several
+/// links, one per line or separated by spaces), in order and without duplicates.
+List<LinkTarget> findLinks(String input) {
+  final text = input.trim();
+  if (text.isEmpty) return const [];
+  final results = <LinkTarget>[];
+  final seen = <String>{};
+  void add(LinkTarget? target) {
+    if (target == null) return;
+    if (seen.add(target.url)) results.add(target);
+  }
+
+  if (!text.contains(RegExp(r'\s')) && _bareYouTubeId.hasMatch(text)) {
+    add(findLink(text));
+    return results;
+  }
+  for (final match in _urlPattern.allMatches(text)) {
+    add(detectLink(match.group(0)!));
+  }
+  if (results.isEmpty) {
+    // Bare domains without a scheme, e.g. "instagram.com/reel/x".
+    for (final token in text.split(RegExp(r'\s+'))) {
+      add(detectLink(token));
+    }
+  }
+  return results;
+}
+
 /// Returns the recognised target for [input], or null when the text is not a
 /// link to a supported service (e.g. a search keyword).
 LinkTarget? detectLink(String input) {

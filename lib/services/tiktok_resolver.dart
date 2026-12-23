@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../models/photo_media.dart';
 import 'engine.dart';
 
 /// Reads a public TikTok video through the public tikwm endpoint.
@@ -16,6 +17,37 @@ class TikTokResolver {
   static const _endpoint = 'https://www.tikwm.com/api/';
 
   static Future<Map<String, dynamic>> resolve(String url) async {
+    final response = await _fetchResponse(url);
+    return fromResponse(response, url);
+  }
+
+  /// Reads a TikTok photo post (slideshow) through tikwm.
+  static Future<PhotoCollection> resolvePhotos(String url) async {
+    final response = await _fetchResponse(url);
+    final data = response['data'];
+    if (response['code'] != 0 || data is! Map) {
+      // Reuse the readable error mapping of the video resolver; it always
+      // throws for a failed response.
+      fromResponse(response, url);
+      throw EngineException(
+        'Tautan TikTok ini tidak bisa dibaca.',
+        code: 'TIKTOK_UNRESOLVED',
+      );
+    }
+    final collection = PhotoCollection.fromTikTokData(
+      url,
+      data.cast<String, dynamic>(),
+    );
+    if (collection.isEmpty) {
+      throw EngineException(
+        'Postingan TikTok ini tidak punya video atau foto yang bisa diunduh.',
+        code: 'NO_MEDIA',
+      );
+    }
+    return collection;
+  }
+
+  static Future<Map<String, dynamic>> _fetchResponse(String url) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     try {
@@ -44,7 +76,7 @@ class TikTokResolver {
           code: 'TIKTOK_FORMAT',
         );
       }
-      return fromResponse(decoded.cast<String, dynamic>(), url);
+      return decoded.cast<String, dynamic>();
     } on EngineException {
       rethrow;
     } on TimeoutException {
@@ -100,8 +132,8 @@ class TikTokResolver {
     final direct = hd ? hdPlay : play;
     if (direct.isEmpty) {
       throw EngineException(
-        'Postingan TikTok ini tidak punya video yang bisa diunduh. '
-        'Slideshow foto TikTok belum didukung.',
+        'Postingan TikTok ini tidak punya video yang bisa diunduh '
+        '(mungkin hanya berisi foto).',
         code: 'NO_MEDIA',
       );
     }

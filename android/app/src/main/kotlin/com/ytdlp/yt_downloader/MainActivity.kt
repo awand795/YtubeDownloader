@@ -1,6 +1,9 @@
 package com.ytdlp.yt_downloader
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
@@ -15,10 +18,13 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.yausername.ffmpeg.FFmpeg
@@ -33,6 +39,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -66,12 +73,11 @@ class MainActivity : FlutterActivity() {
     private var pendingCookiesResult: MethodChannel.Result? = null
 
     @Volatile
-    private var pendingDownloadResult: MethodChannel.Result? = null
+    private var pendingFolderResult: MethodChannel.Result? = null
 
-    @Volatile
-    private var pendingDownloadTaskId: String? = null
+    private val pendingDownloads = ConcurrentHashMap<String, MethodChannel.Result>()
 
-    private val cookiesFile by lazy { File(filesDir, "cookies.txt") }
+    private var browserChannel: MethodChannel? = null
 
     private val prefs by lazy { getSharedPreferences("tubegrab_engine", MODE_PRIVATE) }
 
@@ -107,6 +113,75 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tubegrab/engine")
             .setMethodCallHandler { call, result -> dispatch(call, result) }
+
+        // BrowserActivity sends captured links and page URLs through this
+        // channel while Flutter stays alive in the back stack.
+        browserChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tubegrab/browser")
+        BrowserBridge.onCapture = { payload, done ->
+            mainHandler.post {
+                val channel = browserChannel
+                if (channel == null) {
+                    done(false)
+                    return@post
+                }
+                channel.invokeMethod("onCaptured", payload, object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        done(result == true)
+                    }
+
+                    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                        done(false)
+                    }
+
+                    override fun notImplemented() {
+                        done(false)
+                    }
+                })
+            }
+        }
+        BrowserBridge.onSendLink = { url ->
+            mainHandler.post {
+                val sink = linkSink
+                if (sink != null) {
+                    sink.success(url)
+                } else {
+                    pendingSharedLink = url
+                }
+            }
+        }
+
+        // One set of service callbacks routes every task by its id, so several
+        // downloads can run at once without overwriting each other's result.
+        DownloadService.onProgress = { taskId, progress, eta, line ->
+            mainHandler.post {
+                progressSink?.success(
+                    mapOf(
+                        "taskId" to taskId,
+                        "progress" to progress,
+                        "eta" to eta,
+                        "line" to line,
+                    )
+                )
+            }
+        }
+        DownloadService.onComplete = { taskId, path ->
+            mainHandler.post {
+                pendingDownloads.remove(taskId)?.success(path)
+            }
+        }
+        DownloadService.onError = { taskId, error ->
+            mainHandler.post {
+                pendingDownloads.remove(taskId)?.error("ENGINE_ERROR", cleanMessage(error), null)
+            }
+        }
+        // "Jeda" tapped on a notification: report it as a pause, not a failure,
+        // so the download can be resumed from its .part file.
+        DownloadService.onPause = { taskId ->
+            mainHandler.post {
+                pendingDownloads.remove(taskId)?.error("PAUSED", "Unduhan dijeda", null)
+            }
+        }
+        ensureResultChannel()
     }
 
     private fun dispatch(call: MethodCall, result: MethodChannel.Result) {
@@ -147,20 +222,25 @@ class MainActivity : FlutterActivity() {
                 runAsync(result) {
                     ensureInitialized()
                     waitForUpdate()
-                    val request = YoutubeDLRequest(url).apply {
-                        addOption("--dump-single-json")
-                        addOption("--flat-playlist")
-                        addOption("--yes-playlist")
-                        addOption("--playlist-end", limit.toString())
-                        addOption("--no-warnings")
-                        addOption("--no-colors")
-                        addOption("--socket-timeout", "15")
-                        addOption("--extractor-retries", "1")
-                        if (cookiesFile.exists()) {
-                            addOption("--cookies", cookiesFile.absolutePath)
+                    val cookies = ServiceCookies.materialize(applicationContext)
+                    try {
+                        val request = YoutubeDLRequest(url).apply {
+                            addOption("--dump-single-json")
+                            addOption("--flat-playlist")
+                            addOption("--yes-playlist")
+                            addOption("--playlist-end", limit.toString())
+                            addOption("--no-warnings")
+                            addOption("--no-colors")
+                            addOption("--socket-timeout", "15")
+                            addOption("--extractor-retries", "1")
+                            if (cookies != null) {
+                                addOption("--cookies", cookies.absolutePath)
+                            }
                         }
+                        executeWithTimeout(request, "playlist-${System.nanoTime()}", 30_000).out.trim()
+                    } finally {
+                        cookies?.delete()
                     }
-                    executeWithTimeout(request, "playlist-${System.nanoTime()}", 30_000).out.trim()
                 }
             }
 
@@ -174,22 +254,27 @@ class MainActivity : FlutterActivity() {
                     ensureInitialized()
                     // Prefer a freshly updated engine when one is being fetched.
                     waitForUpdate()
-                    val request = YoutubeDLRequest(url).apply {
-                        addOption("--dump-single-json")
-                        addOption(if (playlist) "--yes-playlist" else "--no-playlist")
-                        addOption("--no-warnings")
-                        addOption("--no-check-formats")
-                        addOption("--no-colors")
-                        addOption("--socket-timeout", "15")
-                        addOption("--extractor-retries", "1")
-                        if (!YtDlpArgs.hasYoutubeAuthCookies(cookiesFile)) {
-                            addOption("--extractor-args", YtDlpArgs.YOUTUBE_FAST)
+                    val cookies = ServiceCookies.materialize(applicationContext)
+                    try {
+                        val request = YoutubeDLRequest(url).apply {
+                            addOption("--dump-single-json")
+                            addOption(if (playlist) "--yes-playlist" else "--no-playlist")
+                            addOption("--no-warnings")
+                            addOption("--no-check-formats")
+                            addOption("--no-colors")
+                            addOption("--socket-timeout", "15")
+                            addOption("--extractor-retries", "1")
+                            if (!YtDlpArgs.hasYoutubeAuthCookies(cookies ?: File("/nonexistent"))) {
+                                addOption("--extractor-args", YtDlpArgs.YOUTUBE_FAST)
+                            }
+                            if (cookies != null) {
+                                addOption("--cookies", cookies.absolutePath)
+                            }
                         }
-                        if (cookiesFile.exists()) {
-                            addOption("--cookies", cookiesFile.absolutePath)
-                        }
+                        executeWithTimeout(request, "analyze-${System.nanoTime()}", 60_000).out.trim()
+                    } finally {
+                        cookies?.delete()
                     }
-                    executeWithTimeout(request, "analyze-${System.nanoTime()}", 60_000).out.trim()
                 }
             }
 
@@ -200,22 +285,27 @@ class MainActivity : FlutterActivity() {
                 runAsync(result) {
                     ensureInitialized()
                     waitForUpdate()
-                    val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
-                        addOption("--dump-single-json")
-                        addOption("--flat-playlist")
-                        addOption("--no-warnings")
-                        addOption("--no-colors")
-                        addOption("--socket-timeout", "15")
-                        addOption("--extractor-retries", "1")
-                        addOption("--retries", "1")
-                        if (cookiesFile.exists()) {
-                            addOption("--cookies", cookiesFile.absolutePath)
+                    val cookies = ServiceCookies.materialize(applicationContext)
+                    try {
+                        val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
+                            addOption("--dump-single-json")
+                            addOption("--flat-playlist")
+                            addOption("--no-warnings")
+                            addOption("--no-colors")
+                            addOption("--socket-timeout", "15")
+                            addOption("--extractor-retries", "1")
+                            addOption("--retries", "1")
+                            if (cookies != null) {
+                                addOption("--cookies", cookies.absolutePath)
+                            }
                         }
+                        // ytsearch builds its list from YouTube's results page. If
+                        // YouTube stalls, stop the process instead of letting the
+                        // search screen spin forever.
+                        executeWithTimeout(request, "search-${System.nanoTime()}", 25_000).out.trim()
+                    } finally {
+                        cookies?.delete()
                     }
-                    // ytsearch builds its list from YouTube's results page. If
-                    // YouTube stalls, stop the process instead of letting the
-                    // search screen spin forever.
-                    executeWithTimeout(request, "search-${System.nanoTime()}", 25_000).out.trim()
                 }
             }
 
@@ -252,53 +342,7 @@ class MainActivity : FlutterActivity() {
                 val template = call.argument<String>("template")
                     ?: "%(title).100B [%(id)s].%(ext)s"
 
-                // Wire the service callbacks to this (single) download.
-                DownloadService.onProgress = { tId, progress, eta, line ->
-                    if (tId == taskId) {
-                        mainHandler.post {
-                            progressSink?.success(
-                                mapOf(
-                                    "taskId" to tId,
-                                    "progress" to progress,
-                                    "eta" to eta,
-                                    "line" to line,
-                                )
-                            )
-                        }
-                    }
-                }
-                DownloadService.onComplete = { tId, path ->
-                    if (tId == taskId) {
-                        mainHandler.post {
-                            pendingDownloadResult?.success(path)
-                            pendingDownloadResult = null
-                            pendingDownloadTaskId = null
-                        }
-                    }
-                }
-                DownloadService.onError = { tId, e ->
-                    if (tId == taskId) {
-                        mainHandler.post {
-                            pendingDownloadResult?.error("ENGINE_ERROR", cleanMessage(e), null)
-                            pendingDownloadResult = null
-                            pendingDownloadTaskId = null
-                        }
-                    }
-                }
-                // "Jeda" tapped on the notification: report it as a pause, not a
-                // failure, so the download can be resumed from its .part file.
-                DownloadService.onPause = { tId ->
-                    if (tId == taskId) {
-                        mainHandler.post {
-                            pendingDownloadResult?.error("PAUSED", "Unduhan dijeda", null)
-                            pendingDownloadResult = null
-                            pendingDownloadTaskId = null
-                        }
-                    }
-                }
-
-                pendingDownloadResult = result
-                pendingDownloadTaskId = taskId
+                pendingDownloads[taskId] = result
 
                 worker.execute {
                     try {
@@ -317,9 +361,7 @@ class MainActivity : FlutterActivity() {
                         androidx.core.content.ContextCompat.startForegroundService(this@MainActivity, intent)
                     } catch (e: Throwable) {
                         mainHandler.post {
-                            pendingDownloadResult?.error("ENGINE_ERROR", cleanMessage(e), null)
-                            pendingDownloadResult = null
-                            pendingDownloadTaskId = null
+                            pendingDownloads.remove(taskId)?.error("ENGINE_ERROR", cleanMessage(e), null)
                         }
                     }
                 }
@@ -347,7 +389,7 @@ class MainActivity : FlutterActivity() {
             "saveCaption" -> {
                 val title = call.argument<String>("title") ?: "caption"
                 val content = call.argument<String>("content") ?: ""
-                if (needsLegacyStoragePermission()) {
+                if (!hasCustomFolder() && needsLegacyStoragePermission()) {
                     return result.error("PERMISSION_REQUIRED", "Izin penyimpanan diperlukan", null)
                 }
                 runAsync(result) {
@@ -372,7 +414,7 @@ class MainActivity : FlutterActivity() {
                     ?: return result.error("BAD_ARGS", "path wajib diisi", null)
                 val mime = call.argument<String>("mime") ?: guessMime(path)
                 val name = call.argument<String>("name") ?: File(path).name
-                if (needsLegacyStoragePermission()) {
+                if (!hasCustomFolder() && needsLegacyStoragePermission()) {
                     return result.error("PERMISSION_REQUIRED", "Izin penyimpanan diperlukan", null)
                 }
                 runAsync(result) { saveToDownloads(path, mime, name) }
@@ -412,6 +454,55 @@ class MainActivity : FlutterActivity() {
 
             "pickCookiesFile" -> pickCookiesFile(result)
 
+            "testCookies" -> runAsync(result) { CookieTester.test(applicationContext) }
+
+            "instagramPhotos" -> {
+                val url = call.argument<String>("url")
+                    ?: return result.error("BAD_ARGS", "url wajib diisi", null)
+                runAsync(result) { InstagramPhotos.resolve(applicationContext, url) }
+            }
+
+            "destinationFolder" -> result.success(destinationInfo())
+
+            "pickDownloadFolder" -> pickDownloadFolder(result)
+
+            "openBrowser" -> {
+                val intent = Intent(this@MainActivity, BrowserActivity::class.java).apply {
+                    call.argument<String>("url")?.takeIf { it.isNotBlank() }?.let {
+                        putExtra(BrowserActivity.EXTRA_URL, it)
+                    }
+                    call.argument<String>("refreshTaskId")?.takeIf { it.isNotBlank() }?.let {
+                        putExtra(BrowserActivity.EXTRA_REFRESH_TASK_ID, it)
+                        putExtra(
+                            BrowserActivity.EXTRA_REFRESH_TITLE,
+                            call.argument<String>("refreshTitle").orEmpty(),
+                        )
+                    }
+                }
+                try {
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("BROWSER_FAILED", e.message, null)
+                }
+            }
+
+            "resetDownloadFolder" -> runAsync(result) {
+                clearDownloadFolder()
+                destinationInfo()
+            }
+
+            "notifyDownloadResult" -> {
+                val taskId = call.argument<String>("taskId") ?: ""
+                val title = call.argument<String>("title") ?: ""
+                val success = call.argument<Boolean>("success") == true
+                val locator = call.argument<String>("locator")
+                val mime = call.argument<String>("mime")
+                val error = call.argument<String>("error")
+                showResultNotification(taskId, title, success, locator, mime, error)
+                result.success(true)
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -421,7 +512,27 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleSharedIntent(intent)
+        handleNotificationIntent(intent)
         requestNotificationPermissionIfNeeded()
+        ensureResultChannel()
+    }
+
+    /** Opens or shares a finished file when the user taps a result notice. */
+    private fun handleNotificationIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_NOTIF_ACTION) ?: return
+        val locator = intent.getStringExtra(EXTRA_NOTIF_LOCATOR) ?: return
+        val mime = intent.getStringExtra(EXTRA_NOTIF_MIME) ?: guessMime(locator)
+        mainHandler.post {
+            try {
+                launchOpenOrShare(
+                    if (action == "share") Intent.ACTION_SEND else Intent.ACTION_VIEW,
+                    locator,
+                    mime,
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "notification action failed", e)
+            }
+        }
     }
 
     /** Android 13+ hides foreground-service notices from the shade without this. */
@@ -443,6 +554,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleSharedIntent(intent)
+        handleNotificationIntent(intent)
     }
 
     /** Picks a link out of "Bagikan ke YtubeDownloader" or a supported "Buka dengan". */
@@ -642,70 +754,6 @@ class MainActivity : FlutterActivity() {
         return File(base, "media").apply { mkdirs() }
     }
 
-    private fun download(
-        url: String,
-        mediaArgs: List<String>,
-        taskId: String,
-        template: String,
-    ): String {
-        val dir = workDir()
-        val existing = dir.listFiles()?.map { it.absolutePath }?.toHashSet() ?: emptySet<String>()
-        val startedAt = System.currentTimeMillis()
-        val request = YoutubeDLRequest(url).apply {
-            // Playlist items (Instagram carousel slides, stories) pass their own
-            // --yes-playlist flag; those jobs must keep playlist processing on.
-            if ("--yes-playlist" !in mediaArgs) addOption("--no-playlist")
-            addOption("--no-mtime")
-            addOption("--no-warnings")
-            addOption("--no-colors")
-            addOption("--newline")
-            addOption("--windows-filenames")
-            // Fail fast on a dead connection instead of hanging at 0%.
-            addOption("--socket-timeout", "20")
-            addOption("--retries", "10")
-            addOption("--fragment-retries", "15")
-            // YouTube serves video in fragments; parallel fetches are much faster.
-            addOption("--concurrent-fragments", "8")
-            addOption("--http-chunk-size", "1M")
-            if (cookiesFile.exists()) {
-                addOption("--cookies", cookiesFile.absolutePath)
-            }
-            mediaArgs.forEach { addOption(it) }
-            addOption("-o", "${dir.absolutePath}/$template")
-            addOption("--no-simulate")
-        }
-
-        val response = YoutubeDL.getInstance().execute(request, taskId) { progress, eta, line ->
-            mainHandler.post {
-                progressSink?.success(
-                    mapOf(
-                        "taskId" to taskId,
-                        "progress" to progress,
-                        "eta" to eta,
-                        "line" to line.takeLast(160),
-                    )
-                )
-            }
-        }
-
-        // yt-dlp writes the final file into our own directory, so the newest new
-        // file is the result. (Using --print to ask for the path would switch
-        // yt-dlp into quiet mode and hide the progress lines the UI streams.)
-        val files = dir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") }
-            ?: emptyList()
-        val produced = files
-            .filter { it.absolutePath !in existing }
-            .maxByOrNull { it.lastModified() }
-            ?: files
-                .filter { it.lastModified() >= startedAt - 2_000 }
-                .maxByOrNull { it.lastModified() }
-            ?: throw RuntimeException(
-                "Unduhan selesai tetapi berkas tidak ditemukan (${response.out.takeLast(300)})"
-            )
-        return produced.absolutePath
-    }
-
     // --------------------------------------------------------------- storage
 
     private fun needsLegacyStoragePermission(): Boolean =
@@ -744,6 +792,16 @@ class MainActivity : FlutterActivity() {
     private fun saveToDownloads(sourcePath: String, mime: String, displayName: String): String {
         val source = File(sourcePath)
         if (!source.exists()) throw RuntimeException("Berkas hasil unduhan hilang")
+
+        // A folder chosen through the system picker (SAF) takes priority.
+        val tree = prefs.getString(PREF_DOWNLOAD_TREE, null)
+        if (!tree.isNullOrBlank()) {
+            try {
+                return saveToTree(Uri.parse(tree), source, mime, displayName)
+            } catch (e: Exception) {
+                Log.w(TAG, "custom folder save failed, using default folder", e)
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = contentResolver
@@ -784,6 +842,96 @@ class MainActivity : FlutterActivity() {
         return target.absolutePath
     }
 
+    private fun saveToTree(treeUri: Uri, source: File, mime: String, displayName: String): String {
+        val resolver = contentResolver
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        val name = uniqueTreeName(treeUri, treeDocId, displayName)
+        val docUri = DocumentsContract.createDocument(resolver, parentUri, mime, name)
+            ?: throw RuntimeException("Tidak bisa membuat berkas di folder tujuan")
+        try {
+            resolver.openOutputStream(docUri)?.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+            } ?: throw RuntimeException("Tidak bisa menulis ke folder tujuan")
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
+            throw e
+        }
+        source.delete()
+        return docUri.toString()
+    }
+
+    private fun uniqueTreeName(treeUri: Uri, treeDocId: String, displayName: String): String {
+        val names = HashSet<String>()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        runCatching {
+            contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { names.add(it) }
+                }
+            }
+        }
+        if (!names.contains(displayName)) return displayName
+        val dot = displayName.lastIndexOf('.')
+        val base = if (dot > 0) displayName.substring(0, dot) else displayName
+        val ext = if (dot > 0) displayName.substring(dot) else ""
+        var index = 1
+        while (names.contains("$base ($index)$ext")) index++
+        return "$base ($index)$ext"
+    }
+
+    private fun hasCustomFolder(): Boolean =
+        !prefs.getString(PREF_DOWNLOAD_TREE, null).isNullOrBlank()
+
+    private fun destinationInfo(): Map<String, Any?> {
+        val tree = prefs.getString(PREF_DOWNLOAD_TREE, null)
+        if (tree.isNullOrBlank()) {
+            return mapOf("custom" to false, "label" to "Download / $FOLDER_NAME")
+        }
+        val label = prefs.getString(PREF_DOWNLOAD_TREE_LABEL, null).orEmpty()
+        return mapOf("custom" to true, "label" to label.ifBlank { "Folder pilihan" })
+    }
+
+    private fun pickDownloadFolder(result: MethodChannel.Result) {
+        mainHandler.post {
+            if (pendingFolderResult != null) {
+                result.error("BUSY", "Pemilih folder sedang berjalan", null)
+                return@post
+            }
+            pendingFolderResult = result
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(intent, FOLDER_PICK_REQUEST)
+        }
+    }
+
+    private fun clearDownloadFolder() {
+        val tree = prefs.getString(PREF_DOWNLOAD_TREE, null)
+        if (!tree.isNullOrBlank()) {
+            runCatching {
+                contentResolver.releasePersistableUriPermission(
+                    Uri.parse(tree),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+        }
+        prefs.edit()
+            .remove(PREF_DOWNLOAD_TREE)
+            .remove(PREF_DOWNLOAD_TREE_LABEL)
+            .apply()
+    }
+
     private fun uniqueFile(dir: File, name: String): File {
         var candidate = File(dir, name)
         if (!candidate.exists()) return candidate
@@ -800,34 +948,38 @@ class MainActivity : FlutterActivity() {
 
     private fun openOrShare(action: String, locator: String, mime: String, result: MethodChannel.Result) {
         try {
-            val uri: Uri = if (locator.startsWith("content://")) {
-                Uri.parse(locator)
-            } else {
-                FileProvider.getUriForFile(
-                    this,
-                    "$packageName.fileprovider",
-                    File(locator),
-                )
-            }
-            val intent = if (action == Intent.ACTION_VIEW) {
-                Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, mime)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            } else {
-                Intent(Intent.ACTION_SEND).apply {
-                    type = mime
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            }
-            startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            launchOpenOrShare(action, locator, mime)
             result.success(true)
         } catch (e: ActivityNotFoundException) {
             result.error("NO_APP", "Tidak ada aplikasi untuk membuka berkas ini", null)
         } catch (e: Exception) {
             result.error("OPEN_FAILED", e.message, null)
         }
+    }
+
+    private fun launchOpenOrShare(action: String, locator: String, mime: String) {
+        val uri: Uri = if (locator.startsWith("content://")) {
+            Uri.parse(locator)
+        } else {
+            FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                File(locator),
+            )
+        }
+        val intent = if (action == Intent.ACTION_VIEW) {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun deleteLocator(locator: String): Boolean {
@@ -850,20 +1002,21 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun cookiesStatus(): Map<String, Any?> {
-        val file = cookiesFile
+        val exists = ServiceCookies.hasStored(applicationContext)
         return mapOf(
-            "exists" to file.exists(),
-            "path" to file.absolutePath,
-            "size" to if (file.exists()) file.length() else 0L,
+            "exists" to exists,
+            "path" to File(filesDir, "cookies.enc").absolutePath,
+            "size" to if (exists) ServiceCookies.plaintextSize(applicationContext) else 0L,
+            "encrypted" to true,
         )
     }
 
     private fun saveCookies(content: String): String {
-        cookiesFile.writeText(content)
-        return cookiesFile.absolutePath
+        ServiceCookies.save(applicationContext, content)
+        return File(filesDir, "cookies.enc").absolutePath
     }
 
-    private fun clearCookies(): Boolean = cookiesFile.delete()
+    private fun clearCookies(): Boolean = ServiceCookies.clear(applicationContext)
 
     private fun pickCookiesFile(result: MethodChannel.Result) {
         mainHandler.post {
@@ -886,22 +1039,61 @@ class MainActivity : FlutterActivity() {
         data: Intent?,
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != COOKIES_PICK_REQUEST) return
-        val result = pendingCookiesResult
-        pendingCookiesResult = null
-        if (result == null) return
-        if (resultCode != RESULT_OK || data?.data == null) {
-            mainHandler.post { result.success(null) }
+        if (requestCode == COOKIES_PICK_REQUEST) {
+            val result = pendingCookiesResult
+            pendingCookiesResult = null
+            if (result == null) return
+            if (resultCode != RESULT_OK || data?.data == null) {
+                mainHandler.post { result.success(null) }
+                return
+            }
+            try {
+                val text = contentResolver.openInputStream(data.data!!)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw RuntimeException("Berkas tidak bisa dibaca")
+                ServiceCookies.save(applicationContext, text)
+                mainHandler.post { result.success(File(filesDir, "cookies.enc").absolutePath) }
+            } catch (e: Exception) {
+                Log.e(TAG, "gagal mengimpor cookies", e)
+                mainHandler.post { result.error("IMPORT_FAILED", e.message, null) }
+            }
             return
         }
-        try {
-            contentResolver.openInputStream(data.data!!)?.use { input ->
-                cookiesFile.outputStream().use { output -> input.copyTo(output) }
-            } ?: throw RuntimeException("Berkas tidak bisa dibaca")
-            mainHandler.post { result.success(cookiesFile.absolutePath) }
-        } catch (e: Exception) {
-            Log.e(TAG, "gagal mengimpor cookies", e)
-            mainHandler.post { result.error("IMPORT_FAILED", e.message, null) }
+        if (requestCode == FOLDER_PICK_REQUEST) {
+            val result = pendingFolderResult
+            pendingFolderResult = null
+            if (result == null) return
+            if (resultCode != RESULT_OK || data?.data == null) {
+                mainHandler.post { result.success(null) }
+                return
+            }
+            try {
+                val uri = data.data!!
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                val rawId = runCatching { DocumentsContract.getTreeDocumentId(uri) }
+                    .getOrNull().orEmpty()
+                val decoded = Uri.decode(rawId)
+                val label = when {
+                    decoded.startsWith("primary:") ->
+                        decoded.removePrefix("primary:").trim('/').ifEmpty { "Penyimpanan internal" }
+                    decoded.contains(":") ->
+                        decoded.substringAfter(":").trim('/').ifEmpty { decoded }
+                    decoded.isNotBlank() -> decoded.trim('/')
+                    else -> "Folder pilihan"
+                }
+                prefs.edit()
+                    .putString(PREF_DOWNLOAD_TREE, uri.toString())
+                    .putString(PREF_DOWNLOAD_TREE_LABEL, label)
+                    .apply()
+                mainHandler.post { result.success(mapOf("custom" to true, "label" to label)) }
+            } catch (e: Exception) {
+                Log.e(TAG, "gagal memilih folder", e)
+                mainHandler.post { result.error("FOLDER_FAILED", e.message, null) }
+            }
+            return
         }
     }
 
@@ -921,6 +1113,103 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // ---------------------------------------------------------- notifications
+
+    private fun ensureResultChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(RESULTS_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            RESULTS_CHANNEL_ID,
+            "Unduhan selesai & gagal",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Pemberitahuan saat unduhan selesai atau gagal"
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun resultNotificationId(taskId: String): Int {
+        val hash = taskId.hashCode() and 0x7fffffff
+        return 10000 + (hash % 8000)
+    }
+
+    private fun showResultNotification(
+        taskId: String,
+        title: String,
+        success: Boolean,
+        locator: String?,
+        mime: String?,
+        error: String?,
+    ) {
+        ensureResultChannel()
+        val notifId = if (taskId.isBlank()) {
+            (((System.nanoTime() and 0x7fffffffL) % 8000L).toInt() + 10000)
+        } else {
+            resultNotificationId(taskId)
+        }
+        val cleanTitle = title.trim().ifEmpty { "Video" }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val builder = NotificationCompat.Builder(this, RESULTS_CHANNEL_ID)
+            .setSmallIcon(
+                if (success) android.R.drawable.stat_sys_download_done
+                else android.R.drawable.stat_sys_warning,
+            )
+            .setContentTitle(if (success) cleanTitle else "Unduhan gagal: $cleanTitle")
+            .setContentText(
+                if (success) "Unduhan selesai · ketuk untuk membuka"
+                else (error?.take(140) ?: "Unduhan gagal"),
+            )
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    if (success) cleanTitle else (error ?: cleanTitle),
+                ),
+            )
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        if (success && !locator.isNullOrBlank()) {
+            val safeMime = mime?.takeIf { it.isNotBlank() } ?: guessMime(locator)
+            val openFileIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIF_ACTION, "open")
+                putExtra(EXTRA_NOTIF_LOCATOR, locator)
+                putExtra(EXTRA_NOTIF_MIME, safeMime)
+            }
+            val openPending = PendingIntent.getActivity(
+                this, notifId * 3, openFileIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val shareFileIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_NOTIF_ACTION, "share")
+                putExtra(EXTRA_NOTIF_LOCATOR, locator)
+                putExtra(EXTRA_NOTIF_MIME, safeMime)
+            }
+            val sharePending = PendingIntent.getActivity(
+                this, notifId * 3 + 1, shareFileIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.setContentIntent(openPending)
+            builder.addAction(0, "Buka", openPending)
+            builder.addAction(0, "Bagikan", sharePending)
+        } else {
+            val appPending = PendingIntent.getActivity(
+                this, notifId * 3 + 2, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.setContentIntent(appPending)
+        }
+        try {
+            NotificationManagerCompat.from(this).notify(notifId, builder.build())
+        } catch (e: SecurityException) {
+            Log.w(TAG, "notification permission missing", e)
+        }
+    }
+
     private fun cleanMessage(e: Throwable): String {
         val chain = generateSequence(e) { it.cause }
             .take(3)
@@ -935,6 +1224,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        BrowserBridge.onCapture = null
+        BrowserBridge.onSendLink = null
+        browserChannel = null
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -949,5 +1241,12 @@ class MainActivity : FlutterActivity() {
         private const val NOTIFICATION_PERMISSION_REQUEST = 4712
         private const val UPDATE_INTERVAL_MS = 12 * 60 * 60 * 1000L
         private const val COOKIES_PICK_REQUEST = 9001
+        private const val FOLDER_PICK_REQUEST = 9002
+        private const val RESULTS_CHANNEL_ID = "tubegrab_results"
+        private const val EXTRA_NOTIF_ACTION = "notif_action"
+        private const val EXTRA_NOTIF_LOCATOR = "notif_locator"
+        private const val EXTRA_NOTIF_MIME = "notif_mime"
+        private const val PREF_DOWNLOAD_TREE = "download_tree_uri"
+        private const val PREF_DOWNLOAD_TREE_LABEL = "download_tree_label"
     }
 }

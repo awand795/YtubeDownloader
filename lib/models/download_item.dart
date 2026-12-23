@@ -28,6 +28,7 @@ class DownloadJob {
     this.refreshUrl,
     this.teraboxFileId,
     this.playlistIndex,
+    this.captured = false,
   });
 
   /// The URL handed to yt-dlp. For TeraBox this is the temporary file link
@@ -55,6 +56,10 @@ class DownloadJob {
   /// post (Instagram carousel/story, SoundCloud set, ...).
   final int? playlistIndex;
 
+  /// True when the link came from the built-in browser. A failed link is
+  /// refreshed by capturing the media again from its source page.
+  final bool captured;
+
   bool get canRefresh => refreshUrl != null && refreshUrl!.isNotEmpty;
 
   bool get isTerabox => teraboxFileId != null;
@@ -70,6 +75,7 @@ class DownloadJob {
         'refreshUrl': refreshUrl,
         'teraboxFileId': teraboxFileId,
         'playlistIndex': playlistIndex,
+        'captured': captured,
       };
 
   factory DownloadJob.fromJson(Map<String, dynamic> json) {
@@ -89,6 +95,7 @@ class DownloadJob {
       refreshUrl: json['refreshUrl'] as String?,
       teraboxFileId: json['teraboxFileId'] as String?,
       playlistIndex: (json['playlistIndex'] as num?)?.toInt(),
+      captured: json['captured'] == true,
     );
   }
 }
@@ -238,7 +245,7 @@ class DownloadTask {
             : 'Dijeda · lanjutkan kapan saja';
       case TaskStatus.done:
         return locator != null && locator!.startsWith('content://')
-            ? 'Tersimpan di Download/YtubeDownloader'
+            ? 'Tersimpan di folder tujuan'
             : 'Tersimpan di penyimpanan aplikasi';
       case TaskStatus.failed:
         return error ?? 'Unduhan gagal';
