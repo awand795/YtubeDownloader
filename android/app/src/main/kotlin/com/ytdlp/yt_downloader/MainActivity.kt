@@ -182,6 +182,9 @@ class MainActivity : FlutterActivity() {
                         addOption("--no-colors")
                         addOption("--socket-timeout", "15")
                         addOption("--extractor-retries", "1")
+                        if (!YtDlpArgs.hasYoutubeAuthCookies(cookiesFile)) {
+                            addOption("--extractor-args", YtDlpArgs.YOUTUBE_FAST)
+                        }
                         if (cookiesFile.exists()) {
                             addOption("--cookies", cookiesFile.absolutePath)
                         }

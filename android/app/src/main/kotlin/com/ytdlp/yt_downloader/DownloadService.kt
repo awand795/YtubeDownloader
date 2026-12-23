@@ -175,6 +175,13 @@ class DownloadService : Service() {
             if (!hasOwnCookie && cookiesFile().exists()) {
                 addOption("--cookies", cookiesFile().absolutePath)
             }
+            // Same YouTube extractor flags as the analysis request, otherwise
+            // the format picked there may not exist in this extraction. Kept
+            // out when a signed-in YouTube cookies file is active, matching
+            // the analysis path.
+            if (!YtDlpArgs.hasYoutubeAuthCookies(cookiesFile())) {
+                addOption("--extractor-args", YtDlpArgs.YOUTUBE_FAST)
+            }
             mediaArgs.forEach { addOption(it) }
             addOption("-o", "${dir.absolutePath}/$template")
             addOption("--no-simulate")
