@@ -421,6 +421,22 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleSharedIntent(intent)
+        requestNotificationPermissionIfNeeded()
+    }
+
+    /** Android 13+ hides foreground-service notices from the shade without this. */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) return
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            NOTIFICATION_PERMISSION_REQUEST,
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -930,6 +946,7 @@ class MainActivity : FlutterActivity() {
         private const val TAG = "TubeGrab"
         private const val FOLDER_NAME = "YtubeDownloader"
         private const val STORAGE_PERMISSION_REQUEST = 4711
+        private const val NOTIFICATION_PERMISSION_REQUEST = 4712
         private const val UPDATE_INTERVAL_MS = 12 * 60 * 60 * 1000L
         private const val COOKIES_PICK_REQUEST = 9001
     }

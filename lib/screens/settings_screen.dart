@@ -383,10 +383,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Dipakai untuk YouTube (verifikasi "bukan bot"), Instagram (Story, Highlight, '
-          'postingan privat), Facebook (video privat/umur terbatas), TikTok, dan Reddit. '
-          'Impor berkas cookies.txt (format Netscape) dari browser Anda; satu berkas '
-          'bisa berisi cookies beberapa layanan sekaligus.',
+          'Dipakai untuk YouTube (verifikasi "bukan bot"), Instagram (Reels yang dibatasi '
+          'audiens/umur, Story, Highlight, postingan privat), Facebook (video privat/umur terbatas), '
+          'TikTok, dan Reddit. Impor berkas cookies.txt (format Netscape) dari browser Anda; '
+          'satu berkas bisa berisi cookies beberapa layanan sekaligus.',
           style: TextStyle(fontSize: 11.5, height: 1.45, color: c.muted),
         ),
         const SizedBox(height: 12),

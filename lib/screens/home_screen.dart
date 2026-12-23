@@ -336,13 +336,56 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _analyzeTicker?.cancel();
       if (!mounted) return;
       setState(() => _analyzing = false);
-      _toast(_friendlyAnalyzeError(error.message, platform));
+      _showAnalyzeError(error.message, platform);
     } catch (error) {
       _analyzeTicker?.cancel();
       if (!mounted) return;
       setState(() => _analyzing = false);
-      _toast('Gagal membaca video: ${_friendlyAnalyzeError(error.toString(), platform)}');
+      _showAnalyzeError('Gagal membaca video: ${error.toString()}', platform);
     }
+  }
+
+  /// Shows the friendly message and, when the service is asking for a login,
+  /// offers a shortcut straight to the cookie settings.
+  void _showAnalyzeError(String raw, LinkPlatform platform) {
+    final message = _friendlyAnalyzeError(raw, platform);
+    if (!_needsCookiesGuidance(raw)) {
+      _toast(message);
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 9),
+          action: SnackBarAction(
+            label: 'Pengaturan',
+            onPressed: () {
+              if (!mounted) return;
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+              );
+            },
+          ),
+        ),
+      );
+  }
+
+  bool _needsCookiesGuidance(String raw) {
+    final lower = raw.toLowerCase();
+    return lower.contains("isn't available to everyone") ||
+        lower.contains('certain audiences') ||
+        lower.contains('restricted video') ||
+        lower.contains('rate-limit') ||
+        lower.contains('rate limit') ||
+        lower.contains('empty media response') ||
+        lower.contains('login required') ||
+        lower.contains('sign in') ||
+        lower.contains('not a bot') ||
+        lower.contains('cookies') ||
+        lower.contains('private');
   }
 
   String _noMediaMessage(LinkPlatform platform) {
@@ -370,6 +413,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         lower.contains('no formats') ||
         lower.contains('tidak punya video')) {
       return _noMediaMessage(platform);
+    }
+    if (lower.contains("isn't available to everyone") ||
+        lower.contains('certain audiences') ||
+        lower.contains('restricted video')) {
+      final audienceService =
+          platform == LinkPlatform.instagram ? 'Instagram' : service;
+      return 'Konten $audienceService ini dibatasi audiensnya (misalnya batas usia '
+          'atau hanya untuk pengikut). Impor cookies akun yang memang bisa melihatnya di '
+          'Pengaturan → Cookies layanan, lalu coba lagi.';
+    }
+    if (platform == LinkPlatform.instagram &&
+        (lower.contains('rate-limit') ||
+            lower.contains('rate limit') ||
+            lower.contains('empty media response') ||
+            lower.contains('login required'))) {
+      return 'Instagram membatasi akses tanpa login untuk tautan ini. Impor cookies '
+          'Instagram di Pengaturan → Cookies layanan, lalu coba lagi. Sebaiknya pakai '
+          'akun cadangan karena cookies dipakai untuk mengunduh.';
     }
     if (lower.contains('impersonat')) {
       return 'Mesin yt-dlp belum mendukung sidik jari browser untuk $service. '

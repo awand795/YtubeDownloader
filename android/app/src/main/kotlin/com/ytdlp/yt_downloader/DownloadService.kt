@@ -265,7 +265,10 @@ class DownloadService : Service() {
                 CHANNEL_ID,
                 "Unduhan YtubeDownloader",
                 NotificationManager.IMPORTANCE_LOW,
-            ).apply { description = "Progres unduhan video" }
+            ).apply {
+                description = "Progres unduhan video"
+                setShowBadge(false)
+            }
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .createNotificationChannel(channel)
         }
@@ -292,8 +295,14 @@ class DownloadService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("YtubeDownloader")
             .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            // Android 12+ defers foreground-service notifications for ~10s by
+            // default; show the progress notice immediately instead.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setProgress(100, progress.coerceIn(0, 100), progress <= 0)
             .addAction(android.R.drawable.ic_media_pause, "Jeda", pausePending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Batal", cancelPending)

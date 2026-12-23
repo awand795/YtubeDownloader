@@ -153,7 +153,7 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
     final files = share.files.where((file) => _selected.contains(file.fsId)).toList();
     final missingLink = files.where((file) => !file.hasDirectLink).toList();
     if (missingLink.isNotEmpty) {
-      await _showCookieRequired();
+      await _showCookieRequired(rejected: share.hasCookie);
       return;
     }
     setState(() => _starting = true);
@@ -192,21 +192,27 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
     }
   }
 
-  Future<void> _showCookieRequired() {
+  Future<void> _showCookieRequired({bool rejected = false}) {
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: c.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Text(
-          'Perlu cookies TeraBox',
+          rejected ? 'Cookies TeraBox ditolak' : 'Perlu cookies TeraBox',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
         ),
         content: Text(
-          'TeraBox hanya memberi tautan unduh file asli ke akun gratis. '
-          'Masuk ke terabox.com di browser, salin cookie "ndus", lalu tempel di '
-          'Pengaturan → Cookies TeraBox.\n\n'
-          'Tanpa cookies, video tetap bisa dipratinjau 30 detik.',
+          rejected
+              ? 'Cookies TeraBox sudah tersimpan, tetapi TeraBox tidak memberikan '
+                  'tautan unduh untuk berbagi ini. Cookie kemungkinan sudah '
+                  'kedaluwarsa atau sesi akun belum login.\n\n'
+                  'Masuk ulang ke terabox.com di browser, salin ulang nilai cookie '
+                  '"ndus", lalu tempel di Pengaturan → Cookies TeraBox.'
+              : 'TeraBox hanya memberi tautan unduh file asli ke akun gratis. '
+                  'Masuk ke terabox.com di browser, salin cookie "ndus", lalu tempel di '
+                  'Pengaturan → Cookies TeraBox.\n\n'
+                  'Tanpa cookies, video tetap bisa dipratinjau 30 detik.',
           style: TextStyle(fontSize: 12.5, height: 1.5, color: c.muted),
         ),
         actions: [
@@ -219,7 +225,7 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
               Navigator.of(dialogContext).pop();
               _openSettings();
             },
-            child: const Text('Buka Pengaturan'),
+            child: Text(rejected ? 'Perbarui cookies' : 'Buka Pengaturan'),
           ),
         ],
       ),
@@ -333,11 +339,11 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
             child: _buildSummary(share, totalBytes),
           ),
         ),
-        if (!share.hasCookie)
+        if (!share.hasCookie || _cookieRejected(share))
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-              child: _buildCookieNotice(),
+              child: _buildCookieNotice(share),
             ),
           ),
         SliverPadding(
@@ -357,9 +363,18 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
     );
   }
 
+  bool _hasDirect(TeraboxShare share) =>
+      share.files.any((file) => file.hasDirectLink);
+
+  /// A cookie is configured, but TeraBox still withheld every download link.
+  bool _cookieRejected(TeraboxShare share) =>
+      share.hasCookie && share.files.isNotEmpty && !_hasDirect(share);
+
   Widget _buildSummary(TeraboxShare share, int totalBytes) {
     final countLabel = '${share.files.length} file';
     final sizeLabel = formatBytes(totalBytes);
+    final ready = _hasDirect(share);
+    final rejected = _cookieRejected(share);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -412,24 +427,26 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
                 width: 7,
                 height: 7,
                 decoration: BoxDecoration(
-                  color: share.hasCookie ? c.mint : c.amber,
+                  color: ready ? c.mint : c.amber,
                   shape: BoxShape.circle,
                 ),
               ),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  share.hasCookie
+                  ready
                       ? 'Siap mengunduh file asli'
-                      : 'Mode pratinjau · unduh file penuh butuh cookies',
+                      : rejected
+                          ? 'Cookies TeraBox ditolak · tempel ulang'
+                          : 'Mode pratinjau · unduh file penuh butuh cookies',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: share.hasCookie ? c.mint : c.amber,
+                    color: ready ? c.mint : c.amber,
                   ),
                 ),
               ),
-              if (!share.hasCookie)
+              if (!ready)
                 TextButton(
                   onPressed: _openSettings,
                   style: TextButton.styleFrom(
@@ -437,7 +454,7 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text('Atur'),
+                  child: Text(rejected ? 'Perbarui' : 'Atur'),
                 ),
             ],
           ),
@@ -446,7 +463,8 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
     );
   }
 
-  Widget _buildCookieNotice() {
+  Widget _buildCookieNotice(TeraboxShare share) {
+    final rejected = _cookieRejected(share);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
       decoration: BoxDecoration(
@@ -461,9 +479,14 @@ class _TeraboxScreenState extends State<TeraboxScreen> {
           const SizedBox(width: 9),
           Expanded(
             child: Text(
-              'TeraBox hanya memberi tautan file asli ke akun gratis. '
-              'Untuk unduh penuh, tempel cookie ndus di Pengaturan. '
-              'Video tetap bisa dipratinjau 30 detik tanpa login.',
+              rejected
+                  ? 'Cookies TeraBox tersimpan, tetapi TeraBox tidak memberikan '
+                      'tautan unduh. Cookie mungkin kedaluwarsa atau akun belum '
+                      'login — salin ulang cookie "ndus" dari terabox.com lalu '
+                      'tempel di Pengaturan → Cookies TeraBox.'
+                  : 'TeraBox hanya memberi tautan file asli ke akun gratis. '
+                      'Untuk unduh penuh, tempel cookie ndus di Pengaturan. '
+                      'Video tetap bisa dipratinjau 30 detik tanpa login.',
               style: TextStyle(fontSize: 11, height: 1.45, color: c.muted),
             ),
           ),
