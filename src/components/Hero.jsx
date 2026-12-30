@@ -37,32 +37,16 @@ export default function Hero() {
           <p className="mt-3 text-xs text-td">{APK_SIZE} • Android 7.0+</p>
         </div>
 
-        {/* Phone mockup */}
+        {/* Phone mockup (screenshot dari Stitch) */}
         <div className="flex items-center justify-center">
           <div className="relative h-[520px] w-[260px] rounded-[40px] border-[10px] border-stroke bg-surf p-2 shadow-2xl">
-            <div className="absolute left-1/2 top-3 h-5 w-24 -translate-x-1/2 rounded-full bg-bg" />
+            <div className="absolute left-1/2 top-3 z-10 h-5 w-24 -translate-x-1/2 rounded-full bg-bg" />
             <div className="h-full w-full overflow-hidden rounded-[28px] bg-bg">
-              <div className="flex items-center justify-between bg-surf px-4 py-3">
-                <span className="font-sora text-sm font-bold text-tp">YtubeDownloader</span>
-                <span className="material-symbols-outlined text-ts">settings</span>
-              </div>
-              <div className="p-4">
-                <div className="rounded-xl border border-stroke bg-surf p-3">
-                  <p className="text-xs text-td">Tempel tautan</p>
-                  <p className="mt-1 truncate text-sm text-tp">https://youtube.com/watch?v=...</p>
-                </div>
-                <button className="mt-3 w-full rounded-xl bg-coral py-2 text-sm font-semibold text-white">
-                  Analisa
-                </button>
-                <div className="mt-4 space-y-2">
-                  {['1080p • Video+Audio', '720p • Video+Audio', 'Audio • M4A', 'Audio • MP3 320'].map((q) => (
-                    <div key={q} className="flex items-center justify-between rounded-lg border border-stroke bg-surf px-3 py-2 text-xs text-tp">
-                      <span>{q}</span>
-                      <span className="material-symbols-outlined text-mint">download</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <img
+                src="/screens/beranda.png"
+                alt="Cuplikan layar Beranda YtubeDownloader"
+                className="h-full w-full object-cover object-top"
+              />
             </div>
           </div>
         </div>
