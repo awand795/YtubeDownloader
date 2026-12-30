@@ -6,6 +6,7 @@ import Features from './components/Features.jsx';
 import Services from './components/Services.jsx';
 import HowTo from './components/HowTo.jsx';
 import FAQ from './components/FAQ.jsx';
+import Contrib from './components/Contrib.jsx';
 import CTA from './components/CTA.jsx';
 import Footer from './components/Footer.jsx';
 
@@ -20,6 +21,7 @@ export default function App() {
       <Services />
       <HowTo />
       <FAQ />
+      <Contrib />
       <CTA />
       <Footer />
     </div>
